@@ -26,7 +26,7 @@ engine.scene.add(mapBuilder.root);
 engine.scene.add(studio.worldGroup);
 engine.scene.add(player.object);
 
-const menuUI = new ZavotageMenuUI(customization, studio, (serverId) => {
+  new ZavotageMenuUI(customization, studio, (serverId) => {
   const active = studio.getActiveServer();
   // En el Lobby ocultamos el terreno pesado; en servidores activamos el mundo
   mapBuilder.root.visible = !active.isLobby;
