@@ -115,13 +115,51 @@ export interface Crew {
     flag?: CrewFlag; vault?: CrewVault; txs?: CrewVaultTx[];
     membersList?: CrewMember[]; description?: string; isPublic?: boolean;
     myRankId?: CrewRankId;
+    // NUEVO opcional iconos custom, no rompe nada
+    icon?: string;
+    iconId?: string;
+    color?: string;
 }
 
 // ================= 6. DEMO DATA =================
+// ================= ICONOS ZAVOTAGE — TUS ARCHIVOS, NO EMOJIS BÁSICOS =================
+// Dónde van: public/icons/crews/iguana.svg (y los 11 demás). En Vercel public/ se sirve solo como /icons/crews/xxx.svg.
+// Si el archivo no existe, se muestra emoji fallback, no se rompe.
+export interface ZavotageIcon { id: string; name: string; file: string; fallback: string; }
+export const ZAVOTAGE_ICONS: ZavotageIcon[] = [
+    { id: 'iguana', name: 'Iguana ZAVOTAGE', file: '/icons/crews/iguana.svg', fallback: '🦎' },
+    { id: 'sol', name: 'Sol Azteca', file: '/icons/crews/sol.svg', fallback: '☀️' },
+    { id: 'corona', name: 'Corona Oro', file: '/icons/crews/corona.svg', fallback: '👑' },
+    { id: 'diamante', name: 'Diamante $ZAVE', file: '/icons/crews/diamante.svg', fallback: '💎' },
+    { id: 'fuego', name: 'Fuego Costa', file: '/icons/crews/fuego.svg', fallback: '🔥' },
+    { id: 'palma', name: 'Palma Costa', file: '/icons/crews/palma.svg', fallback: '🌴' },
+    { id: 'ola', name: 'Ola Ixtapa', file: '/icons/crews/ola.svg', fallback: '🌊' },
+    { id: 'calavera', name: 'Calavera Oro', file: '/icons/crews/calavera.svg', fallback: '💀' },
+    { id: 'estrella', name: 'Estrella VIP', file: '/icons/crews/estrella.svg', fallback: '⭐' },
+    { id: 'espada', name: 'Espada ZAV', file: '/icons/crews/espada.svg', fallback: '⚔️' },
+    { id: 'casa', name: 'Casa Penthouse', file: '/icons/crews/casa.svg', fallback: '🏠' },
+    { id: 'tigre', name: 'Tigre Guerrero', file: '/icons/crews/tigre.svg', fallback: '🐯' },
+];
+export const CREW_COLORS = [
+    { id: 'oro', name: 'Oro ZAVOTAGE', value: '#D4AF37' },
+    { id: 'verde', name: 'Verde Selva', value: '#1E5A3A' },
+    { id: 'negro', name: 'Negro Lujo', value: '#0A0A0A' },
+    { id: 'rojo', name: 'Rojo Costa', value: '#8B1E1E' },
+    { id: 'azul', name: 'Azul Ixtapa', value: '#1E3A5A' },
+    { id: 'morado', name: 'Morado VIP', value: '#4A1E5A' },
+];
+export function crewIconHtml(c: Crew, size = 28): string {
+    const found = ZAVOTAGE_ICONS.find(i => i.id === c.iconId) ?? ZAVOTAGE_ICONS.find(i => i.file === c.icon);
+    const src = c.icon ?? found?.file;
+    const fallback = found?.fallback ?? c.emoji;
+    if (src) return `<img src="${src}" alt="${c.name}" class="crew-icon-img" style="width:${size}px;height:${size}px" onerror="this.style.display='none';this.nextElementSibling.style.display='inline'" /><span class="crew-icon-fallback" style="display:none;font-size:${size}px">${fallback}</span>`;
+    return `<span style="font-size:${size}px">${fallback}</span>`;
+}
+
 export const DEMO_PLAYER: CrewPlayer = { name: 'AV', handle: '@AV', level: 14, xp: 6397, xpGoal: 14000, zave: 9791325, cash: 16310000, gold: 182000, job: 'DESEMPLEADO', crewTag: '[ZAV] AV', rankId: 'FUNDADOR' };
 export const DEMO_CREWS: Crew[] = [
     {
-        id: 'c1', name: 'Zavotage Originals', tag: 'ZAV', members: 12, maxMembers: 20, level: 8, role: 'LÍDER', isMine: true, isLive: true, bonus: '+15% XP en Isla Ixtapa', emoji: '👑', description: 'Crew fundador de Zavotage. Construimos salas, mapas y ropa Limited.', isPublic: true, myRankId: 'FUNDADOR',
+        id: 'c1', name: 'Zavotage Originals', tag: 'ZAV', members: 12, maxMembers: 20, level: 8, role: 'LÍDER', isMine: true, isLive: true, bonus: '+15% XP en Isla Ixtapa', emoji: '👑', icon: '/icons/crews/corona.svg', iconId: 'corona', color: '#D4AF37', description: 'Crew fundador de Zavotage. Construimos salas, mapas y ropa Limited.', isPublic: true, myRankId: 'FUNDADOR',
         flag: { ...DEFAULT_FLAG, motto: 'DE MODESTO AL LUJO' },
         vault: { ...DEFAULT_VAULT, zave: 125000, cash: 40000, gold: 1200 },
         txs: [
@@ -136,8 +174,8 @@ export const DEMO_CREWS: Crew[] = [
             { userId: 'u4', name: 'Iguana', handle: '@iguana', rankId: 'MIEMBRO', tagIds: [], contributedZave: 5000, lastSeen: 'Hace 1d', isOnline: false, joinedAt: '2026-10-01' },
         ]
     },
-    { id: 'c2', name: 'Nahuan Costa', tag: 'NAH', members: 34, maxMembers: 50, level: 12, role: 'MIEMBRO', isMine: false, isLive: true, bonus: '+10% $ZAVE en Swimwear', emoji: '🌴', flag: { ...DEFAULT_FLAG, layout: 'SOL_CENTRO', colorA: '#123524', symbol: 'SOL', motto: 'HERENCIA QUE SE VISTE' }, vault: { zave: 98000, cash: 12000, gold: 400, dailyWithdrawn: 0, lastResetDay: '2026-11-27' }, txs: [], membersList: [], myRankId: 'MIEMBRO' },
-    { id: 'c3', name: 'Costa Grill Zihua', tag: 'CGZ', members: 7, maxMembers: 15, level: 5, role: '', isMine: false, isLive: false, bonus: '+5% XP en Hotel Costa', emoji: '🔥', flag: { ...DEFAULT_FLAG, layout: 'HORIZONTAL', colorA: '#0E3B2E', symbol: 'PALMERA', motto: 'COSTA GRILL' }, vault: { zave: 8000, cash: 3000, gold: 50, dailyWithdrawn: 0, lastResetDay: '2026-11-27' }, txs: [], membersList: [], myRankId: 'RECLUTA' },
+    { id: 'c2', name: 'Nahuan Costa', tag: 'NAH', members: 34, maxMembers: 50, level: 12, role: 'MIEMBRO', isMine: false, isLive: true, bonus: '+10% $ZAVE en Swimwear', emoji: '🌴', icon: '/icons/crews/iguana.svg', iconId: 'iguana', color: '#1E5A3A', flag: { ...DEFAULT_FLAG, layout: 'SOL_CENTRO', colorA: '#123524', symbol: 'SOL', motto: 'HERENCIA QUE SE VISTE' }, vault: { zave: 98000, cash: 12000, gold: 400, dailyWithdrawn: 0, lastResetDay: '2026-11-27' }, txs: [], membersList: [], myRankId: 'MIEMBRO' },
+    { id: 'c3', name: 'Costa Grill Zihua', tag: 'CGZ', members: 7, maxMembers: 15, level: 5, role: '', isMine: false, isLive: false, bonus: '+5% XP en Hotel Costa', emoji: '🔥', icon: '/icons/crews/fuego.svg', iconId: 'fuego', color: '#8B1E1E', flag: { ...DEFAULT_FLAG, layout: 'HORIZONTAL', colorA: '#0E3B2E', symbol: 'PALMERA', motto: 'COSTA GRILL' }, vault: { zave: 8000, cash: 3000, gold: 50, dailyWithdrawn: 0, lastResetDay: '2026-11-27' }, txs: [], membersList: [], myRankId: 'RECLUTA' },
 ];
 
 // ================= 7. LÓGICA BÓVEDA — VALIDADA POR RANGO (backend debe repetirla) =================
@@ -306,6 +344,97 @@ export function renderCrewsPanel(player: CrewPlayer = DEMO_PLAYER, crews: Crew[]
   </div>`;
 }
 
+
+// ================= CREAR CREW — FUNCIONAL AAA, SIN BORRAR NADA =================
+// Por qué no funcionaba: botón data-action="open-create-crew" existía en renderCrewsPanel pero initCrewsPanel NUNCA lo conectaba.
+export function openCreateCrewPanel(crews: Crew[], player: CrewPlayer, onCreate: (crew: Crew) => void): void {
+    document.querySelector('#zavCreateCrewOverlay')?.remove();
+    const el = document.createElement('div');
+    el.innerHTML = `
+  <div class="crews-overlay" id="zavCreateCrewOverlay">
+    <div class="crews-backdrop" data-action="close-create-crew"></div>
+    <div class="crews-create-panel">
+      <button class="crews-create-close" data-action="close-create-crew">✕</button>
+      <h3>✨ Crear tu Crew</h3>
+      <p class="crews-create-sub">Tu escuadra, tu estilo. De modesto al lujo.</p>
+      <label>Nombre de la Crew <input id="ccName" maxlength="24" placeholder="Ej. Zavotage Originals" /><span class="cc-count" id="ccNameCount">0/24</span></label>
+      <label>TAG — 2 a 4 letras <input id="ccTag" maxlength="4" placeholder="Ej. ZAV" style="text-transform:uppercase" /><span class="cc-hint">Se ve así: [ZAV] en el juego. No se puede repetir.</span></label>
+      <label>Elige tu icono — tu estilo, no emoji básico
+        <div class="cc-icon-grid">${ZAVOTAGE_ICONS.map((ic, i) => `<button class="cc-icon-opt ${i === 0 ? 'on' : ''}" data-icon="${ic.id}" title="${ic.name}"><img src="${ic.file}" onerror="this.style.display='none';this.nextElementSibling.style.display='block'" /><span style="display:none">${ic.fallback}</span><small>${ic.name}</small></button>`).join('')}</div>
+        <span class="cc-hint">Archivos en <b>public/icons/crews/</b> — si subes tu .svg ahí, aparece aquí.</span>
+      </label>
+      <label>Color de la Crew <div class="cc-color-grid">${CREW_COLORS.map((c, i) => `<button class="cc-color-opt ${i === 0 ? 'on' : ''}" data-color="${c.value}" title="${c.name}" style="background:${c.value}"></button>`).join('')}</div></label>
+      <label>Descripción <textarea id="ccDesc" maxlength="120" rows="2" placeholder="Ej. Crew fundadora de ZAVOTAGE."></textarea><span class="cc-count" id="ccDescCount">0/120</span></label>
+      <label>Bonus inicial <select id="ccBonus"><option value="+15% XP en Isla Ixtapa">+15% XP en Isla Ixtapa</option><option value="+10% $ZAVE en Swimwear">+10% $ZAVE en Swimwear</option><option value="+10% XP en Eventos">+10% XP en Eventos</option><option value="+5% Oro en Misiones">+5% Oro en Misiones</option></select></label>
+      <div class="cc-privacy"><button class="on" data-privacy="false">🌍 Pública</button><button data-privacy="true">🔒 Privada</button></div>
+      <div class="cc-preview"><span id="ccPreviewIcon"><img src="${ZAVOTAGE_ICONS[0].file}" onerror="this.style.display='none'" /></span><div><b id="ccPreviewName">Tu Crew</b><span id="ccPreviewTag">[TAG] · Nivel 1</span><p id="ccPreviewDesc">Tu descripción aparecerá aquí…</p></div></div>
+      <button class="crews-create big" id="ccSubmit">Crear Crew 👑</button>
+      <p class="cc-note">Al crearla, quedas como LÍDER / FUNDADOR. Costo: 0 $ZAVE.</p>
+    </div>
+  </div>`;
+    const overlay = el.firstElementChild as HTMLElement;
+    document.body.appendChild(overlay);
+    let iconId = ZAVOTAGE_ICONS[0].id;
+    let color = CREW_COLORS[0].value;
+    let isPrivate = false;
+    const nameInput = overlay.querySelector('#ccName') as HTMLInputElement;
+    const tagInput = overlay.querySelector('#ccTag') as HTMLInputElement;
+    const descInput = overlay.querySelector('#ccDesc') as HTMLTextAreaElement;
+    const updatePreview = () => {
+        const name = nameInput.value.trim() || 'Tu Crew';
+        const tag = tagInput.value.trim().toUpperCase() || 'TAG';
+        const desc = descInput.value.trim() || 'Tu descripción aparecerá aquí…';
+        (overlay.querySelector('#ccPreviewName') as HTMLElement).textContent = name;
+        (overlay.querySelector('#ccPreviewTag') as HTMLElement).textContent = `[${tag}] · Nivel 1`;
+        (overlay.querySelector('#ccPreviewDesc') as HTMLElement).textContent = desc;
+        const ic = ZAVOTAGE_ICONS.find(i => i.id === iconId)!;
+        (overlay.querySelector('#ccPreviewIcon') as HTMLElement).innerHTML = `<img src="${ic.file}" onerror="this.outerHTML='<span>${ic.fallback}</span>'" />`;
+        (overlay.querySelector('.cc-preview') as HTMLElement).style.borderColor = color;
+    };
+    overlay.querySelectorAll('[data-action="close-create-crew"]').forEach(b => b.addEventListener('click', () => overlay.remove()));
+    overlay.querySelectorAll('[data-icon]').forEach(b => b.addEventListener('click', () => {
+        iconId = (b as HTMLElement).dataset.icon!;
+        overlay.querySelectorAll('[data-icon]').forEach(x => x.classList.remove('on')); b.classList.add('on');
+        updatePreview();
+    }));
+    overlay.querySelectorAll('[data-color]').forEach(b => b.addEventListener('click', () => {
+        color = (b as HTMLElement).dataset.color!;
+        overlay.querySelectorAll('[data-color]').forEach(x => x.classList.remove('on')); b.classList.add('on');
+        updatePreview();
+    }));
+    overlay.querySelectorAll('[data-privacy]').forEach(b => b.addEventListener('click', () => {
+        isPrivate = (b as HTMLElement).dataset.privacy === 'true';
+        overlay.querySelectorAll('[data-privacy]').forEach(x => x.classList.remove('on')); b.classList.add('on');
+    }));
+    nameInput.addEventListener('input', () => { (overlay.querySelector('#ccNameCount') as HTMLElement).textContent = `${nameInput.value.length}/24`; updatePreview(); });
+    tagInput.addEventListener('input', () => { tagInput.value = tagInput.value.toUpperCase().replace(/[^A-Z0-9]/g, ''); updatePreview(); });
+    descInput.addEventListener('input', () => { (overlay.querySelector('#ccDescCount') as HTMLElement).textContent = `${descInput.value.length}/120`; updatePreview(); });
+    overlay.querySelector('#ccSubmit')?.addEventListener('click', () => {
+        const name = nameInput.value.trim();
+        const tag = tagInput.value.trim().toUpperCase();
+        const description = descInput.value.trim() || 'Nueva Crew en ZAVOTAGE.';
+        if (name.length < 3) { nameInput.focus(); nameInput.placeholder = '⚠️ Mínimo 3 letras'; nameInput.style.borderColor = '#EF4444'; return; }
+        if (tag.length < 2) { tagInput.focus(); tagInput.placeholder = '⚠️ TAG 2-4 letras'; tagInput.style.borderColor = '#EF4444'; return; }
+        if (crews.some(c => c.tag === tag)) { tagInput.focus(); tagInput.value = ''; tagInput.placeholder = `⚠️ [${tag}] ya existe`; tagInput.style.borderColor = '#EF4444'; return; }
+        const bonus = (overlay.querySelector('#ccBonus') as HTMLSelectElement).value;
+        const ic = ZAVOTAGE_ICONS.find(i => i.id === iconId)!;
+        const crew: Crew = {
+            id: `crew_${Date.now()}`, name, tag, members: 1, maxMembers: 20, level: 1,
+            role: 'LÍDER', isMine: true, isLive: true, bonus,
+            emoji: ic.fallback, icon: ic.file, iconId, description, color, isPublic: !isPrivate, myRankId: 'FUNDADOR',
+            flag: { ...DEFAULT_FLAG, motto: 'DE MODESTO AL LUJO' },
+            vault: { zave: 0, cash: 0, gold: 0, dailyWithdrawn: 0, lastResetDay: new Date().toISOString().slice(0, 10) },
+            txs: [],
+            membersList: [{ userId: player.handle, name: player.name, handle: player.handle, rankId: 'FUNDADOR', tagIds: [], contributedZave: 0, lastSeen: 'En línea', isOnline: true, joinedAt: new Date().toISOString().slice(0, 10) }],
+        };
+        overlay.remove();
+        onCreate(crew);
+    });
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') { overlay.remove(); document.removeEventListener('keydown', esc); } };
+    document.addEventListener('keydown', esc);
+    nameInput.focus();
+}
+
 export function initCrewsPanel(root: Document | HTMLElement = document, myRankId: CrewRankId = 'FUNDADOR'): void {
     // FIX: root NO es HTMLElement, es Document | HTMLElement.
     // document es Document, center es HTMLElement. Así acepta los dos: initCrewsPanel() y initCrewsPanel(center).
@@ -319,6 +448,13 @@ export function initCrewsPanel(root: Document | HTMLElement = document, myRankId
     // Ir a pestaña desde botones
     root.querySelectorAll('[data-action="goto-vault"]').forEach(b => b.addEventListener('click', () => root.querySelector('[data-tab="vault"]')?.dispatchEvent(new Event('click'))));
     root.querySelectorAll('[data-action="goto-members"]').forEach(b => b.addEventListener('click', () => root.querySelector('[data-tab="members"]')?.dispatchEvent(new Event('click'))));
+    root.querySelectorAll('[data-action="open-create-crew"]').forEach(b => b.addEventListener('click', () => {
+        const list = (window as unknown as { __zavCrews?: Crew[] }).__zavCrews ?? DEMO_CREWS;
+        openCreateCrewPanel(list, DEMO_PLAYER, (crew) => {
+            list.unshift(crew);
+            document.dispatchEvent(new CustomEvent('zav-crew-created', { detail: { crew } }));
+        });
+    }));
     root.querySelectorAll('[data-action="open-flag"]').forEach(b => b.addEventListener('click', () => root.querySelector('[data-tab="flag"]')?.dispatchEvent(new Event('click'))));
     // Flag creator en vivo
     const flagState: CrewFlag = { ...DEFAULT_FLAG };
@@ -447,4 +583,33 @@ export const CREWS_CSS = `
 .crews-rank{background:#111;border:1px solid rgba(212,175,55,.35);border-radius:14px;padding:14px 16px;display:flex;flex-direction:column;gap:8px}
 .crews-rank>div{display:flex;justify-content:space-between;font-size:13px;color:#C9C2B4}
 @media(max-width:900px){.crews-player{flex-direction:column;align-items:stretch}.overview-grid,.crews-grid,.flag-creator,.vault-forms{grid-template-columns:1fr}.vault-mini{min-width:0}}
+.crew-icon-img{object-fit:contain;filter:drop-shadow(0 0 6px rgba(212,175,55,.4))}
+.crews-overlay{position:fixed;inset:0;z-index:9999;display:grid;place-items:center;padding:20px}
+.crews-backdrop{position:absolute;inset:0;background:rgba(0,0,0,.82)}
+.crews-create-panel{position:relative;width:min(560px,94vw);max-height:88vh;overflow-y:auto;background:#0A0A0A;border:1px solid #D4AF37;border-radius:18px;padding:22px;display:flex;flex-direction:column;gap:14px;color:#FFFFFF}
+.crews-create-panel h3{margin:0;font-size:18px;color:#FFFFFF}
+.crews-create-sub{margin:0;font-size:12px;color:#E7E0CE}
+.crews-create-panel label{font-size:12px;display:flex;flex-direction:column;gap:6px;color:#F5F0E6}
+.crews-create-panel input,.crews-create-panel textarea,.crews-create-panel select{background:#111;border:1px solid rgba(255,255,255,.16);border-radius:10px;padding:10px;color:#FFFFFF;font-family:inherit;outline:none}
+.crews-create-panel input:focus,.crews-create-panel textarea:focus,.crews-create-panel select:focus{border-color:#D4AF37}
+.crews-create-close{position:absolute;top:12px;right:12px;background:#000;color:#FFFFFF;border:1px solid #D4AF37;border-radius:50%;width:32px;height:32px;cursor:pointer}
+.cc-count{font-size:11px;color:#E7E0CE;text-align:right}
+.cc-hint{font-size:11px;color:#D1D5DB}
+.cc-icon-grid{display:grid;grid-template-columns:repeat(4,1fr);gap:8px}
+.cc-icon-opt{background:#111;border:1px solid rgba(255,255,255,.12);border-radius:12px;padding:10px;display:flex;flex-direction:column;gap:4px;align-items:center;cursor:pointer;color:#FFFFFF}
+.cc-icon-opt img{width:36px;height:36px;object-fit:contain}
+.cc-icon-opt small{font-size:10px;color:#E7E0CE}
+.cc-icon-opt.on{border-color:#D4AF37;background:rgba(212,175,55,.15)}
+.cc-color-grid{display:flex;gap:8px}
+.cc-color-opt{width:32px;height:32px;border-radius:50%;border:2px solid rgba(255,255,255,.2);cursor:pointer}
+.cc-color-opt.on{border-color:#FFFFFF;box-shadow:0 0 0 2px #D4AF37}
+.cc-privacy{display:flex;gap:8px}
+.cc-privacy button{flex:1;background:#111;border:1px solid rgba(255,255,255,.15);color:#FFFFFF;border-radius:10px;padding:10px;font-size:12px;cursor:pointer}
+.cc-privacy button.on{border-color:#D4AF37;background:rgba(212,175,55,.15)}
+.cc-preview{display:flex;gap:12px;align-items:center;background:#111;border:1px solid #D4AF37;border-radius:12px;padding:12px}
+.cc-preview span:first-child{width:48px;height:48px;display:grid;place-items:center;font-size:28px}
+.cc-preview img{width:40px;height:40px;object-fit:contain}
+.cc-preview b{color:#FFFFFF;display:block}.cc-preview span{color:#E7E0CE;font-size:11px}.cc-preview p{margin:4px 0 0;font-size:12px;color:#FFFFFF}
+.crews-create.big{width:100%;padding:13px;font-size:13px}
+.cc-note{font-size:11px;color:#E7E0CE;text-align:center;margin:0}
 `;
