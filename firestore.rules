@@ -76,5 +76,113 @@ service cloud.firestore {
         && hasUsernameReservation(userId, request.resource.data.username);
       allow delete: if false;
     }
+
+    function validWorld(data, worldId) {
+      return data.keys().hasAll([
+          'worldId', 'ownerUid', 'ownerUsername', 'title', 'description',
+          'category', 'imageUrl', 'isPublic', 'models', 'floorColor',
+          'wallColor', 'lighting', 'visits', 'visitsToday',
+          'lastVisitReset', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'worldId', 'ownerUid', 'ownerUsername', 'title', 'description',
+          'category', 'imageUrl', 'isPublic', 'models', 'floorColor',
+          'wallColor', 'lighting', 'visits', 'visitsToday',
+          'lastVisitReset', 'createdAt'
+        ])
+        && data.worldId == worldId
+        && data.ownerUid is string
+        && data.ownerUsername is string
+        && data.ownerUsername.size() <= 20
+        && data.title is string
+        && data.title.size() > 0
+        && data.title.size() <= 100
+        && data.description is string
+        && data.description.size() <= 2000
+        && data.category in ['Social', 'Música', 'Roleplay', 'Exploración']
+        && data.imageUrl is string
+        && data.imageUrl.size() <= 2048
+        && data.isPublic is bool
+        && data.models is list
+        && data.models.size() <= 100
+        && data.floorColor is string
+        && data.floorColor.matches('^#[0-9a-fA-F]{6}$')
+        && data.wallColor is string
+        && data.wallColor.matches('^#[0-9a-fA-F]{6}$')
+        && data.lighting is number
+        && data.lighting >= 0
+        && data.lighting <= 4
+        && data.visits is int
+        && data.visits >= 0
+        && data.visitsToday is int
+        && data.visitsToday >= 0
+        && data.lastVisitReset is timestamp
+        && data.createdAt is timestamp;
+    }
+
+    match /worlds/{worldId} {
+      allow read: if resource.data.isPublic == true || owns(resource.data.ownerUid);
+      allow create: if owns(request.resource.data.ownerUid)
+        && validWorld(request.resource.data, worldId);
+      allow update: if (
+          owns(resource.data.ownerUid)
+          && request.resource.data.ownerUid == resource.data.ownerUid
+          && validWorld(request.resource.data, worldId)
+        ) || (
+          signedIn()
+          && resource.data.isPublic == true
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['visits', 'visitsToday'])
+          && request.resource.data.visits == resource.data.visits + 1
+          && request.resource.data.visitsToday == resource.data.visitsToday + 1
+        );
+      allow delete: if owns(resource.data.ownerUid);
+    }
+
+    function validAsset(data, assetId) {
+        return data.keys().hasAll([
+            'assetId', 'ownerUid', 'ownerUsername', 'title', 'category',
+            'isLimitedEdition', 'uploadFee', 'visibility', 'glbUrl',
+            'thumbnailUrl', 'price', 'createdAt'
+          ])
+          && data.keys().hasOnly([
+            'assetId', 'ownerUid', 'ownerUsername', 'title', 'category',
+            'isLimitedEdition', 'uploadFee', 'visibility', 'glbUrl',
+            'thumbnailUrl', 'price', 'createdAt'
+          ])
+          && data.assetId == assetId
+          && data.ownerUid is string
+          && data.ownerUsername is string
+          && data.ownerUsername.size() > 0
+          && data.ownerUsername.size() <= 20
+          && data.title is string
+          && data.title.size() > 0
+          && data.title.size() <= 100
+          && data.category in ['Mueble', 'Paisaje', 'Iluminación', 'Avatar/Ropa', 'Decoración', 'Estructura']
+          && data.isLimitedEdition is bool
+          && data.uploadFee is int
+          && data.uploadFee == (data.isLimitedEdition ? 250 : 50)
+          && data.visibility in ['public', 'private']
+          && data.glbUrl is string
+          && data.glbUrl.size() > 0
+          && data.glbUrl.size() <= 2048
+          && data.thumbnailUrl is string
+          && data.thumbnailUrl.size() <= 2048
+          && data.price is number
+          && data.price >= 0
+          && data.createdAt is timestamp;
+    }
+
+    match /assets/{assetId} {
+        allow read: if resource.data.visibility == 'public' || owns(resource.data.ownerUid);
+        allow create: if owns(request.resource.data.ownerUid)
+          && request.resource.data.createdAt == request.time
+          && validAsset(request.resource.data, assetId);
+        allow update: if owns(resource.data.ownerUid)
+          && request.resource.data.ownerUid == resource.data.ownerUid
+          && request.resource.data.assetId == resource.data.assetId
+          && request.resource.data.createdAt == resource.data.createdAt
+          && validAsset(request.resource.data, assetId);
+        allow delete: if owns(resource.data.ownerUid);
+    }
   }
 }

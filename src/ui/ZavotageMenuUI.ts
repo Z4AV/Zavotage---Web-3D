@@ -1,11 +1,23 @@
 import type { User } from 'firebase/auth';
 import { CharacterCustomization } from '../systems/CharacterCustomization';
 import { ZavotageStudioEngine } from '../studio/ZavotageStudioEngine';
+import type { ZavotageModelEditor } from '../studio/ZavotageModelEditor';
 import type { SpaceCategory } from '../studio/ZavotageStudioEngine';
 import type { CharacterAppearance } from '../types/game.types';
-import type { StudioItem, Category } from '../data/StudioItem';
+import type { StudioItem } from '../data/StudioItem';
 import { isFirebaseConfigured } from '../services/firebaseConfig';
-import { formatSerial, validatePublish, createStudioItem, filterStoreItems } from '../data/StudioItem';
+import { formatSerial } from '../data/StudioItem';
+import {
+  ASSET_CATEGORIES,
+  getOwnerAssets,
+  getPublicAssets,
+  publishAsset,
+  type AssetCategory,
+  type AssetVisibility,
+  type StudioAsset,
+} from '../services/assets';
+import { getGLBUrl, isR2ThumbnailUrl } from '../services/r2Storage';
+import { ZavotageExploreFeed } from './ZavotageExploreFeed';
 import { renderCrewsPanel, initCrewsPanel, CREWS_CSS, DEMO_CREWS, DEMO_PLAYER, type Crew } from './ZavotageCrewsPanel';
 import { renderRecompensasPanel, RECOMPENSAS_CSS, DEMO_REWARDS, DEMO_PLAYER as DEMO_REWARD_PLAYER, type RewardItem } from './ZavotageRecompensasPanel';
 import { openPasesPanel, PASES_CSS, DEMO_PASES, DEMO_REWARDS as DEMO_PASS_REWARDS, DEMO_PLAYER as DEMO_PASS_PLAYER } from './ZavotagePasesPanel';
@@ -40,18 +52,22 @@ const OUTFIT_PREVIEW_VERSION = 2;
 
 export class ZavotageMenuUI {
   private root: HTMLDivElement;
-  private studioCornerBtn!: HTMLButtonElement;
   private studioModal!: HTMLDivElement;
+  private modelEditor?: ZavotageModelEditor;
   private isOpen = true;
   private isStudioOpen = false;
   private authMode: 'login' | 'register' = 'login';
   private authOverlay!: HTMLDivElement;
   private currentUserId = '';
-  private activeTab = 'MI PERFIL';
+  private activeTab = 'EXPLORAR';
   private shopQuery = '';
   private shopCategory = 'Todos';
-  private shopGender: 'HOMBRE' | 'MUJER' | 'UNISEX' | '' = '';
-  private shopOrder = 'Más vendidos';
+  private publicAssets: StudioAsset[] = [];
+  private publicAssetsLoaded = false;
+  private publicAssetsLoading = false;
+  private publicAssetsError = '';
+  private selectedAssetFile?: File;
+  private selectedAssetThumbnail?: File;
   private crews: Crew[] = DEMO_CREWS.map((crew) => ({ ...crew }));
   private rewards: RewardItem[] = DEMO_REWARDS.map((reward) => ({ ...reward }));
   private miPerfilPlayer: MiPerfilPlayer = { ...DEMO_MIPERFIL_PLAYER };
@@ -62,6 +78,7 @@ export class ZavotageMenuUI {
   private outfitsReturnTab = 'SERVIDORES';
   private outfits: SavedOutfit[] = [];
   private previewBackgroundColor = '#ffffff';
+  private exploreFeed?: ZavotageExploreFeed;
 
   private customization: CharacterCustomization;
   private studio: ZavotageStudioEngine;
@@ -109,11 +126,9 @@ export class ZavotageMenuUI {
     this.injectStyles();
     this.buildLayout();
     this.buildAuthOverlay();
-    this.buildCornerStudioButton();
     this.buildStudioModal();
 
     document.body.appendChild(this.root);
-    document.body.appendChild(this.studioCornerBtn);
     document.body.appendChild(this.studioModal);
     document.body.appendChild(this.authOverlay);
     this.onMenuVisibility?.(true, this.previewContainer, this.stats.handle);
@@ -359,6 +374,21 @@ export class ZavotageMenuUI {
         max-height: calc(100vh - 115px);
       }
 
+      .zv-main.zv-main-explore {
+        grid-template-columns: 230px minmax(0, 1fr);
+      }
+
+      .zv-main.zv-main-explore .zv-right-column {
+        display: none;
+      }
+
+      .zv-main.zv-main-explore .zv-center {
+        padding: 0;
+        border: 0;
+        background: transparent;
+        overflow: auto;
+      }
+
       .zv-sidebar {
         background: rgba(12, 14, 20, 0.88);
         border: 1px solid rgba(255, 255, 255, 0.1);
@@ -397,25 +427,23 @@ export class ZavotageMenuUI {
 
       .zv-nav-btn.active {
         background: rgba(255, 255, 255, 0.1);
-        border-left: 3px solid #ef4444;
+        border-color: rgba(255, 255, 255, 0.22);
         color: #fff;
       }
 
-      .zv-play-btn {
-        margin-top: auto;
-        background: linear-gradient(90deg, #b91c1c, #ef4444);
-        border: none;
-        border-radius: 10px;
-        padding: 13px;
-        color: #fff;
-        font-size: 13px;
+      .zv-studio-nav-btn {
+        background: #050505;
+        border: 1px solid #D4AF37;
+        color: #D4AF37;
         font-weight: 800;
-        letter-spacing: 2px;
-        cursor: pointer;
       }
 
-      .zv-play-btn:hover {
-        filter: brightness(1.12);
+      .zv-studio-nav-btn:hover,
+      .zv-studio-nav-btn.active {
+        background: #111;
+        border-color: #F5D67A;
+        color: #F5D67A;
+        box-shadow: 0 0 14px rgba(212, 175, 55, 0.18);
       }
 
       .zv-center {
@@ -766,33 +794,6 @@ export class ZavotageMenuUI {
         opacity: 1;
       }
 
-      #zavotage-studio-corner-btn {
-        position: fixed;
-        right: 16px;
-        bottom: 16px;
-        z-index: 100;
-        display: flex;
-        align-items: center;
-        gap: 8px;
-        background: linear-gradient(135deg, #000000 0%, #D4AF37 100%);
-        border: var(--zav-border);
-        box-shadow: var(--zav-glow);
-        color: var(--zav-bone);
-        padding: 11px 16px;
-        border-radius: var(--zav-radius-sm);
-        font-family: var(--zav-font);
-        font-size: 12px;
-        font-weight: 800;
-        letter-spacing: 0;
-        cursor: pointer;
-        transition: transform 0.15s ease, box-shadow 0.15s ease;
-      }
-
-      #zavotage-studio-corner-btn:hover {
-        transform: translateY(-2px);
-        box-shadow: 0 0 30px rgba(212, 175, 55, 0.65);
-      }
-
       #zavotage-studio-modal {
         position: fixed;
         inset: 0;
@@ -884,6 +885,8 @@ export class ZavotageMenuUI {
       .zv-shop-grid { display:grid; grid-template-columns:repeat(2,minmax(0,1fr)); gap:10px; margin-top:10px; }.zv-product-card { min-width:0; position:relative; background:#111; border:1px solid #D4AF37; border-radius:14px; padding:10px; transition:.15s ease; }.zv-product-card:hover { transform:translateY(-4px); box-shadow:0 0 24px rgba(212,175,55,.35); }
       .zv-product-image { height:92px; display:grid; place-items:center; font-size:48px; background:#0a0a0a; border:1px solid rgba(212,175,55,.25); border-radius:8px; }.zv-favorite { position:absolute; right:12px; top:12px; width:34px; height:34px; border-radius:50%; border:1px solid #D4AF37; background:#000; color:#D4AF37; font-size:20px; cursor:pointer; }.zv-favorite.active { background:#D4AF37; color:#000; }
       .zv-product-name { margin-top:8px; font-weight:900; letter-spacing:0; }.zv-product-price { color:var(--zav-gold-light); font-size:18px; font-weight:900; margin:5px 0; }.zv-product-actions { display:grid; grid-template-columns:1fr 1fr 1fr; gap:5px; }.zv-product-actions button { font-size:9px; padding:7px 4px; }
+      .zv-assets-section { margin-top:16px; }.zv-assets-section-title { color:var(--zav-gold-light); font-size:12px; letter-spacing:.6px; }.zv-assets-category { margin-top:12px; }.zv-assets-category h4 { margin:0 0 7px; color:var(--zav-gold); font-size:11px; }.zv-assets-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(175px,1fr)); gap:9px; }.zv-public-asset-card { min-width:0; position:relative; overflow:hidden; padding:9px; border:1px solid rgba(212,175,55,.3); border-radius:9px; background:#111; }.zv-public-asset-thumbnail { display:grid; height:90px; place-items:center; overflow:hidden; border-radius:6px; background:#080808; color:var(--zav-gold); font-size:32px; }.zv-public-asset-thumbnail img { width:100%; height:100%; object-fit:cover; }.zv-public-asset-details strong,.zv-public-asset-details span,.zv-public-asset-details b { display:block; overflow:hidden; margin-top:5px; text-overflow:ellipsis; white-space:nowrap; }.zv-public-asset-details strong { font-size:11px; }.zv-public-asset-details span { color:var(--zav-bone-dim); font-size:9px; }.zv-public-asset-details b { color:var(--zav-gold-light); font-size:11px; }      .zv-limited-edition-badge { position:absolute; top:14px; left:14px; padding:4px 6px; border-radius:4px; background:var(--zav-gold); color:#080808; font-size:8px; font-weight:900; letter-spacing:.3px; }.zv-public-asset-link { display:block; width:100%; margin-top:8px; padding:7px; border:1px solid var(--zav-gold); border-radius:6px; background:transparent; color:var(--zav-gold-light); cursor:pointer; font-family:inherit; font-size:9px; text-align:center; text-decoration:none; }.zv-assets-empty { color:var(--zav-bone-dim); font-size:10px; }
+      .zv-creator-import label { display:grid; gap:6px; color:var(--zav-bone-dim); font-size:10px; }.zv-creator-import input[type="file"] { width:100%; padding:8px; color:var(--zav-bone-dim); font-size:10px; }.zv-upload-fee { padding:10px; border:1px solid rgba(212,175,55,.4); border-radius:8px; color:var(--zav-bone-dim); font-size:11px; }.zv-upload-fee b { color:var(--zav-gold-light); font-size:13px; }
       .zv-shop-modal,.zv-gift-modal { position:fixed; inset:0; z-index:120; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.75); }.zv-shop-modal-box,.zv-gift-modal-box { width:min(480px,92vw); background:#0a0a0a; border:1px solid #D4AF37; border-radius:14px; padding:18px; }.zv-cart-drawer { position:fixed; right:0; top:0; bottom:0; z-index:130; width:min(380px,92vw); background:#0a0a0a; border-left:1px solid #D4AF37; padding:16px; overflow-y:auto; }.zv-cart-row { display:flex; justify-content:space-between; align-items:center; gap:8px; border-bottom:1px solid rgba(212,175,55,.25); padding:10px 0; }
 
       .zv-footer {
@@ -1665,7 +1668,7 @@ export class ZavotageMenuUI {
     this.miPerfilPlayer = { ...DEMO_MIPERFIL_PLAYER };
     this.miPerfilPosts = DEMO_MIPERFIL_POSTS.map((post) => ({ ...post }));
     this.miPerfilTab = 'FEED';
-    this.activeTab = 'MI PERFIL';
+    this.activeTab = 'EXPLORAR';
     this.authMode = 'login';
     this.renderAuthOverlay();
     this.authOverlay.style.display = 'flex';
@@ -1756,17 +1759,33 @@ export class ZavotageMenuUI {
 
     const main = document.createElement('div');
     main.className = 'zv-main';
+    main.classList.toggle('zv-main-explore', this.activeTab === 'EXPLORAR');
 
     const sidebar = document.createElement('div');
     sidebar.className = 'zv-sidebar';
     sidebar.innerHTML = `<div class="zv-sidebar-title">MENÚ PRINCIPAL</div>`;
 
-    const tabs = ['MI PERFIL', 'TIENDA', 'CREWS', 'RECOMPENSAS', 'PASES', 'SERVIDORES'];
-    tabs.forEach((tab) => {
+    const tabs = [
+      { label: 'Explorar', tab: 'EXPLORAR' },
+      { label: 'Tienda', tab: 'TIENDA' },
+      { label: 'Servidores', tab: 'SERVIDORES' },
+      { label: 'ZAVOTAGE STUDIO', tab: 'STUDIO' },
+      { label: 'Mis espacios', tab: 'CREWS' },
+      { label: 'Mi avatar', tab: 'MI PERFIL' },
+      { label: 'Inventario', tab: 'INVENTARIO' },
+    ];
+    tabs.forEach(({ label, tab }) => {
       const btn = document.createElement('button');
-      btn.className = `zv-nav-btn ${tab === this.activeTab ? 'active' : ''}`;
-      btn.textContent = tab;
+      btn.className = `zv-nav-btn ${tab === 'STUDIO' ? 'zv-studio-nav-btn' : ''} ${tab === this.activeTab || (tab === 'STUDIO' && this.isStudioOpen) ? 'active' : ''}`;
+      btn.textContent = label;
       btn.addEventListener('click', () => {
+        if (tab === 'STUDIO') {
+          sidebar.querySelectorAll('.zv-nav-btn').forEach((el) => el.classList.remove('active'));
+          btn.classList.add('active');
+          this.setPlayerActionActive('');
+          this.toggleStudioModal(true);
+          return;
+        }
         // PASES es pantalla completa con transición a negro — NO cambia el centro, NO destruye nada.
         // El menú queda detrás, al cerrar Pases vuelves al tab donde estabas.
         if (tab === 'PASES') {
@@ -1776,18 +1795,13 @@ export class ZavotageMenuUI {
         }
         this.setPlayerActionActive('');
         this.activeTab = tab;
+        main.classList.toggle('zv-main-explore', tab === 'EXPLORAR');
         sidebar.querySelectorAll('.zv-nav-btn').forEach((el) => el.classList.remove('active'));
         btn.classList.add('active');
         this.renderCenterContent();
       });
       sidebar.appendChild(btn);
     });
-
-    const playBtn = document.createElement('button');
-    playBtn.className = 'zv-play-btn';
-    playBtn.textContent = '▶ ENTRAR AL MUNDO';
-    playBtn.addEventListener('click', () => this.close());
-    sidebar.appendChild(playBtn);
 
     this.centerContainer = document.createElement('div');
     this.centerContainer.className = 'zv-center';
@@ -1875,22 +1889,12 @@ export class ZavotageMenuUI {
     footer.className = 'zv-footer';
     footer.innerHTML = `
       <span>v0.2.0 · ZAVNO STUDIO · LOBBY & SERVER ENGINE</span>
-      <span>LIMITED EDITIONS (3 - 1000 SUPPLY)</span>
+      <span>ASSETS NORMALES Y LIMITED EDITION</span>
     `;
 
     this.root.appendChild(topbar);
     this.root.appendChild(main);
     this.root.appendChild(footer);
-  }
-
-  private buildCornerStudioButton(): void {
-    this.studioCornerBtn = document.createElement('button');
-    this.studioCornerBtn.id = 'zavotage-studio-corner-btn';
-    this.studioCornerBtn.type = 'button';
-    this.studioCornerBtn.innerHTML = `<span>⚡ ZAVOTAGE STUDIO</span>`;
-    this.studioCornerBtn.addEventListener('click', () => {
-      this.toggleStudioModal(true);
-    });
   }
 
   private buildStudioModal(): void {
@@ -1904,6 +1908,10 @@ export class ZavotageMenuUI {
 
   public toggleStudioModal(open: boolean): void {
     this.isStudioOpen = open;
+    if (!open) {
+      this.modelEditor?.dispose();
+      this.modelEditor = undefined;
+    }
     if (open) {
       this.renderStudioModalContent();
       this.studioModal.classList.remove('closing');
@@ -1922,7 +1930,21 @@ export class ZavotageMenuUI {
   public closeStudio(): void { this.toggleStudioModal(false); }
   public renderStudioModal(): void { this.renderStudioModalContent(); }
 
+  private renderExploreTab(): void {
+    this.exploreFeed ??= new ZavotageExploreFeed((worldId) => {
+      window.location.assign(`/mundo/${encodeURIComponent(worldId)}`);
+    });
+    this.exploreFeed.render(this.centerContainer);
+  }
+
   private renderCenterContent(): void {
+    this.root.querySelector('.zv-main')?.classList.toggle('zv-main-explore', this.activeTab === 'EXPLORAR');
+
+    if (this.activeTab === 'EXPLORAR') {
+      this.renderExploreTab();
+      return;
+    }
+
     if (this.activeTab === 'SERVIDORES') {
       this.renderServersTab();
       return;
@@ -2083,13 +2105,18 @@ export class ZavotageMenuUI {
       <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
         <div>
           <div style="font-size:16px;font-weight:800;letter-spacing:1.5px;">MI INVENTARIO</div>
-          <div style="font-size:11px;color:#9ca3af;">${inventory.length} artículos de edición limitada</div>
+          <div style="font-size:11px;color:#9ca3af;">${inventory.length} artículos del inventario de juego</div>
         </div>
         <button type="button" class="zv-btn-ghost" id="zv-inventory-back">VOLVER</button>
       </div>
+      <section class="zv-studio-section" style="margin-top:12px;">
+        <div class="zv-creator-assets-head"><b>MIS MODELOS PUBLICADOS</b></div>
+        <div id="zv-owner-assets" class="zv-studio-inventory" role="status">Cargando tus modelos…</div>
+      </section>
       <div class="zv-studio-inventory" id="zv-player-inventory-list"></div>
     `;
 
+    void this.loadOwnerInventoryAssets();
     const list = this.centerContainer.querySelector('#zv-player-inventory-list') as HTMLDivElement;
     if (inventory.length === 0) {
       const empty = document.createElement('div');
@@ -2119,6 +2146,45 @@ export class ZavotageMenuUI {
       this.activateSidebarTab(this.activeTab);
       this.renderCenterContent();
     });
+  }
+
+  private async loadOwnerInventoryAssets(): Promise<void> {
+    const container = this.centerContainer.querySelector<HTMLDivElement>('#zv-owner-assets');
+    if (!container) return;
+    if (!this.currentUserId) {
+      container.textContent = 'Inicia sesión para consultar tus modelos privados.';
+      return;
+    }
+    try {
+      const assets = await getOwnerAssets(this.currentUserId);
+      if (!container.isConnected) return;
+      container.replaceChildren();
+      if (!assets.length) {
+        container.textContent = 'Todavía no has publicado modelos.';
+        return;
+      }
+      assets.forEach((asset) => {
+        const card = document.createElement('article');
+        card.className = 'zv-studio-item';
+        const title = document.createElement('strong');
+        title.textContent = asset.title;
+        const details = document.createElement('div');
+        details.style.cssText = 'margin-top:7px;color:var(--zav-bone-dim);font-size:10px;';
+        details.textContent = `${asset.category} · ${asset.visibility === 'public' ? 'Público' : 'Privado'} · ${asset.isLimitedEdition ? 'Limited Edition' : 'Normal'} · Subida: $ZAVE ${asset.uploadFee}`;
+        const link = document.createElement('button');
+        link.type = 'button';
+        link.className = 'zv-btn-ghost';
+        link.textContent = 'ABRIR MODELO';
+        link.addEventListener('click', () => this.openAssetModel(asset.assetId, link));
+        card.append(title, details, link);
+        container.appendChild(card);
+      });
+    } catch (error) {
+      console.error('No se pudieron cargar los modelos del inventario.', error);
+      if (container.isConnected) {
+        container.textContent = error instanceof Error ? error.message : 'No se pudieron cargar tus modelos.';
+      }
+    }
   }
 
   private renderWardrobeTab(): void {
@@ -2543,6 +2609,43 @@ export class ZavotageMenuUI {
         this.renderMiPerfilPanel();
       },
     });
+    if (this.miPerfilTab === 'FEED') void this.loadProfileFeedAssets();
+  }
+
+  private async loadProfileFeedAssets(): Promise<void> {
+    const feed = this.centerContainer.querySelector<HTMLElement>('.mp-grid');
+    if (!feed) return;
+    const section = document.createElement('section');
+    section.className = 'zv-assets-section';
+    const heading = document.createElement('h3');
+    heading.className = 'zv-assets-section-title';
+    heading.textContent = 'MODELOS PÚBLICOS DE LA COMUNIDAD';
+    const groups = document.createElement('div');
+    groups.className = 'zv-assets-groups';
+    groups.textContent = 'Cargando modelos públicos…';
+    section.append(heading, groups);
+    feed.insertAdjacentElement('afterend', section);
+
+    try {
+      const assets = this.publicAssetsLoaded ? this.publicAssets : await getPublicAssets();
+      this.publicAssets = assets;
+      this.publicAssetsLoaded = true;
+      if (!section.isConnected) return;
+      this.renderAssetGroups(groups, assets.filter((asset) => asset.visibility === 'public'));
+    } catch (error) {
+      console.error('No se pudieron cargar los assets públicos del Feed.', error);
+      if (!section.isConnected) return;
+      groups.replaceChildren();
+      const message = document.createElement('p');
+      message.className = 'zv-assets-empty';
+      message.textContent = error instanceof Error ? error.message : 'No se pudieron cargar los modelos públicos.';
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'zv-btn-ghost';
+      retry.textContent = 'Reintentar';
+      retry.addEventListener('click', () => void this.loadProfileFeedAssets());
+      groups.append(message, retry);
+    }
   }
 
   private renderCrewsPanel(): void {
@@ -2645,53 +2748,181 @@ export class ZavotageMenuUI {
   private renderLimitedShopTab(): void {
     this.centerContainer.innerHTML = `
       <div class="zv-shop">
-        <div class="zv-shop-header"><div style="font-size:16px;font-weight:900;">TIENDA LIMITED EDITION</div><div style="font-size:10px;color:var(--zav-bone-dim);">ESPACIOS, CASAS, HOTELES Y MUEBLES ÚNICOS</div></div>
-        <div class="zv-shop-searchrow"><input class="zv-input" id="zv-shop-search" placeholder="Buscar en catálogo completo..." value="${this.shopQuery}" /><button class="zv-btn-gold" id="zv-shop-search-btn">🔍</button></div>
+        <div class="zv-shop-header"><div style="font-size:16px;font-weight:900;">ZAVOTAGE STUDIO · ASSETS</div><div style="font-size:10px;color:var(--zav-bone-dim);">MODELOS PÚBLICOS DE LA COMUNIDAD</div></div>
+        <div class="zv-shop-searchrow"><input class="zv-input" id="zv-shop-search" placeholder="Buscar assets públicos..." /><button class="zv-btn-gold" id="zv-shop-search-btn" type="button">⌕</button></div>
         <div class="zv-shop-chips" id="zv-shop-chips"></div>
-        <div class="zv-shop-controls"><div class="zv-shop-genders" id="zv-shop-genders"></div><select class="zv-select" id="zv-shop-order"><option>Más vendidos</option><option>Nuevos</option><option>Precio menor-mayor</option><option>Precio mayor-menor</option><option>Serie más escasa</option></select></div>
         <div id="zv-shop-count" style="margin-top:8px;font-size:10px;color:var(--zav-bone-dim);"></div>
-        <div class="zv-shop-grid" id="zv-shop-grid"></div>
+        <section class="zv-assets-section">
+          <h3 class="zv-assets-section-title">✦ LIMITED EDITION DESTACADOS</h3>
+          <div class="zv-assets-groups" id="zv-shop-limited"></div>
+        </section>
+        <section class="zv-assets-section">
+          <h3 class="zv-assets-section-title">ASSETS NORMALES</h3>
+          <div class="zv-assets-groups" id="zv-shop-normal"></div>
+        </section>
       </div>`;
 
-    const categories = ['Todos', 'Ropa', 'Swimwear', 'Zapatos', 'Bolsos', 'Accesorios', 'Joyas', 'Muebles', 'Salas', 'Efectos LED'];
     const chips = this.centerContainer.querySelector('#zv-shop-chips') as HTMLDivElement;
-    categories.forEach((category) => { const button = document.createElement('button'); button.className = `zv-shop-chip ${this.shopCategory === category ? 'active' : ''}`; button.textContent = category; button.onclick = () => { this.shopCategory = category; this.renderLimitedShopTab(); }; chips.appendChild(button); });
-
-    const genders = this.centerContainer.querySelector('#zv-shop-genders') as HTMLDivElement;
-    ['', 'MUJER', 'HOMBRE', 'UNISEX'].forEach((gender) => { const button = document.createElement('button'); button.className = `zv-shop-chip ${this.shopGender === gender ? 'active' : ''}`; button.textContent = gender === '' ? 'Todos' : gender === 'MUJER' ? '♀ Mujer' : gender === 'HOMBRE' ? '♂ Hombre' : 'Unisex'; button.onclick = () => { this.shopGender = gender as '' | 'HOMBRE' | 'MUJER' | 'UNISEX'; this.renderLimitedShopTab(); }; genders.appendChild(button); });
-
-    const search = this.centerContainer.querySelector('#zv-shop-search') as HTMLInputElement;
-    const applySearch = () => { this.shopQuery = search.value; this.renderLimitedShopTab(); };
-    search.oninput = applySearch;
-    this.centerContainer.querySelector('#zv-shop-search-btn')?.addEventListener('click', applySearch);
-    const order = this.centerContainer.querySelector('#zv-shop-order') as HTMLSelectElement; order.value = this.shopOrder; order.onchange = () => { this.shopOrder = order.value; this.renderLimitedShopTab(); };
-
-    const sortBy = this.shopOrder === 'Precio menor-mayor' ? 'precio-menor-mayor'
-      : this.shopOrder === 'Precio mayor-menor' ? 'precio-mayor-menor'
-        : this.shopOrder === 'Nuevos' ? 'nuevos'
-          : this.shopOrder === 'Serie más escasa' ? 'serie-mas-escasa'
-            : 'mas-vendidos';
-    let items = filterStoreItems(this.studio.getStoreItems(), {
-      query: this.shopQuery,
-      category: this.shopCategory as 'Todos' | Category,
-      gender: this.shopGender === '' ? 'Todos' : this.shopGender,
-      sortBy,
+    ['Todos', ...ASSET_CATEGORIES].forEach((category) => {
+      const button = document.createElement('button');
+      button.className = `zv-shop-chip ${this.shopCategory === category ? 'active' : ''}`;
+      button.textContent = category;
+      button.onclick = () => {
+        this.shopCategory = category;
+        chips.querySelectorAll('.zv-shop-chip').forEach((chip) => chip.classList.remove('active'));
+        button.classList.add('active');
+        this.renderShopAssets();
+      };
+      chips.appendChild(button);
     });
 
-    const grid = this.centerContainer.querySelector('#zv-shop-grid') as HTMLDivElement;
-    const count = this.centerContainer.querySelector('#zv-shop-count') as HTMLDivElement;
-    count.textContent = `Mostrando ${items.length} de ${this.studio.getStoreItems().length} piezas`;
-    if (!items.length) { count.textContent = `Sin resultados para "${this.shopQuery || this.shopCategory}". Limpia filtros.`; return; }
-    items.forEach((item) => {
-      const wrapper = document.createElement('div');
-      wrapper.innerHTML = this.renderProductCard(item);
-      const card = wrapper.firstElementChild as HTMLElement;
-      card.querySelector('[data-favorite]')?.addEventListener('click', (event) => { event.stopPropagation(); this.studio.toggleFavorite(item.id); this.renderLimitedShopTab(); });
-      card.querySelector('[data-add]')?.addEventListener('click', (event) => { event.stopPropagation(); this.studio.addToCart(item.id, 1); this.showShopToast('+1 al carrito'); this.renderCartDrawer(); });
-      card.querySelector('[data-buy]')?.addEventListener('click', (event) => { event.stopPropagation(); this.buyNowItem(item.id); });
-      card.querySelector('[data-gift]')?.addEventListener('click', (event) => { event.stopPropagation(); this.openGiftModal(item.id); });
-      card.addEventListener('click', () => this.openProductDetail(item.id));
-      grid.appendChild(card);
+    const search = this.centerContainer.querySelector('#zv-shop-search') as HTMLInputElement;
+    search.value = this.shopQuery;
+    search.addEventListener('input', () => {
+      this.shopQuery = search.value.trim();
+      this.renderShopAssets();
+    });
+    this.centerContainer.querySelector('#zv-shop-search-btn')?.addEventListener('click', () => {
+      this.shopQuery = search.value.trim();
+      this.renderShopAssets();
+    });
+    this.renderShopAssets();
+    if (!this.publicAssetsLoaded && !this.publicAssetsLoading) void this.loadPublicShopAssets();
+  }
+
+  private async loadPublicShopAssets(): Promise<void> {
+    this.publicAssetsLoading = true;
+    this.publicAssetsError = '';
+    this.renderShopAssets();
+    try {
+      this.publicAssets = await getPublicAssets();
+      this.publicAssetsLoaded = true;
+    } catch (error) {
+      console.error('No se pudieron cargar los assets públicos de Tienda.', error);
+      this.publicAssetsError = error instanceof Error ? error.message : 'Error desconocido al cargar los assets.';
+    } finally {
+      this.publicAssetsLoading = false;
+      this.renderShopAssets();
+    }
+  }
+
+  private renderShopAssets(): void {
+    const count = this.centerContainer.querySelector<HTMLElement>('#zv-shop-count');
+    const limitedGrid = this.centerContainer.querySelector<HTMLDivElement>('#zv-shop-limited');
+    const normalGrid = this.centerContainer.querySelector<HTMLDivElement>('#zv-shop-normal');
+    if (!count || !limitedGrid || !normalGrid) return;
+    if (this.publicAssetsLoading) {
+      count.textContent = 'Cargando assets públicos…';
+      limitedGrid.replaceChildren();
+      normalGrid.replaceChildren();
+      return;
+    }
+    if (this.publicAssetsError) {
+      count.textContent = `No se pudieron cargar assets: ${this.publicAssetsError}`;
+      limitedGrid.replaceChildren();
+      normalGrid.replaceChildren();
+      const retry = document.createElement('button');
+      retry.type = 'button';
+      retry.className = 'zv-btn-ghost';
+      retry.textContent = 'Reintentar';
+      retry.addEventListener('click', () => void this.loadPublicShopAssets());
+      normalGrid.appendChild(retry);
+      return;
+    }
+
+    const queryText = this.shopQuery.toLocaleLowerCase();
+    const visibleAssets = this.publicAssets.filter((asset) => {
+      const matchingCategory = this.shopCategory === 'Todos' || asset.category === this.shopCategory;
+      const searchable = `${asset.title} ${asset.category} ${asset.ownerUsername}`.toLocaleLowerCase();
+      return asset.visibility === 'public' && matchingCategory && searchable.includes(queryText);
+    });
+    count.textContent = `Mostrando ${visibleAssets.length} assets públicos`;
+    this.renderAssetGroups(limitedGrid, visibleAssets.filter((asset) => asset.isLimitedEdition));
+    this.renderAssetGroups(normalGrid, visibleAssets.filter((asset) => !asset.isLimitedEdition));
+  }
+
+  private renderAssetGroups(container: HTMLElement, assets: StudioAsset[]): void {
+    container.replaceChildren();
+    const grouped = new Map<AssetCategory, StudioAsset[]>();
+    assets.forEach((asset) => {
+      const group = grouped.get(asset.category) ?? [];
+      group.push(asset);
+      grouped.set(asset.category, group);
+    });
+    if (!grouped.size) {
+      const empty = document.createElement('p');
+      empty.className = 'zv-assets-empty';
+      empty.textContent = 'No hay assets públicos en esta sección.';
+      container.appendChild(empty);
+      return;
+    }
+    grouped.forEach((categoryAssets, category) => {
+      const group = document.createElement('section');
+      group.className = 'zv-assets-category';
+      const heading = document.createElement('h4');
+      heading.textContent = category;
+      const cards = document.createElement('div');
+      cards.className = 'zv-assets-grid';
+      categoryAssets.forEach((asset) => cards.appendChild(this.createAssetCard(asset)));
+      group.append(heading, cards);
+      container.appendChild(group);
+    });
+  }
+
+  private createAssetCard(asset: StudioAsset): HTMLElement {
+    const card = document.createElement('article');
+    card.className = 'zv-public-asset-card';
+    const thumbnail = document.createElement('div');
+    thumbnail.className = 'zv-public-asset-thumbnail';
+    if (isR2ThumbnailUrl(asset.thumbnailUrl, asset.assetId)) {
+      const image = document.createElement('img');
+      image.src = asset.thumbnailUrl;
+      image.alt = '';
+      image.loading = 'lazy';
+      image.onerror = () => image.remove();
+      thumbnail.appendChild(image);
+    } else {
+      thumbnail.textContent = '✦';
+    }
+    const details = document.createElement('div');
+    details.className = 'zv-public-asset-details';
+    const title = document.createElement('strong');
+    title.textContent = asset.title;
+    const owner = document.createElement('span');
+    owner.textContent = `@${asset.ownerUsername} · ${asset.category}`;
+    const price = document.createElement('b');
+    price.textContent = `$ZAVE ${asset.price}`;
+    details.append(title, owner, price);
+    if (asset.isLimitedEdition) {
+      const badge = document.createElement('span');
+      badge.className = 'zv-limited-edition-badge';
+      badge.textContent = 'LIMITED EDITION';
+      card.append(thumbnail, badge, details);
+    } else {
+      card.append(thumbnail, details);
+    }
+    const download = document.createElement('button');
+    download.type = 'button';
+    download.className = 'zv-public-asset-link';
+    download.textContent = 'VER MODELO';
+    download.addEventListener('click', () => this.openAssetModel(asset.assetId, download));
+    card.appendChild(download);
+    return card;
+  }
+
+  private openAssetModel(assetId: string, button: HTMLButtonElement): void {
+    button.disabled = true;
+    const tab = window.open('about:blank', '_blank');
+    void getGLBUrl(assetId).then((url) => {
+      if (!tab) throw new Error('El navegador bloqueó la nueva pestaña para abrir el modelo.');
+      tab.opener = null;
+      tab.location.href = url;
+    }).catch((error: unknown) => {
+      tab?.close();
+      console.error(`No se pudo abrir el asset "${assetId}".`, error);
+      this.showShopToast(error instanceof Error ? error.message : 'No se pudo abrir el modelo.');
+    }).finally(() => {
+      button.disabled = false;
     });
   }
 
@@ -2770,6 +3001,8 @@ export class ZavotageMenuUI {
   }
 
   private renderStudioModalContent(): void {
+    this.selectedAssetFile = undefined;
+    this.selectedAssetThumbnail = undefined;
     const blueprints = this.studio.getBlueprints();
     const inventory = this.studio.getInventory();
 
@@ -2778,9 +3011,12 @@ export class ZavotageMenuUI {
         <header class="zv-studio-header">
           <div>
             <div class="zv-studio-title">⚡ ZAVOTAGE STUDIO · CREATOR ENGINE</div>
-            <div class="zv-studio-subtitle">PUBLICA MODELOS .GLB COMO LIMITED EDITION (3 A 1000 UNIDADES) Y CONSTRUYE TU SERVIDOR</div>
+            <div class="zv-studio-subtitle">PUBLICA MODELOS .GLB NORMALES O LIMITED EDITION Y CONSTRUYE TU SERVIDOR</div>
           </div>
-          <button type="button" class="zv-btn-ghost" id="zv-close-studio">X CERRAR</button>
+          <div style="display:flex;gap:8px">
+            <button type="button" class="zv-btn-gold" id="zv-open-model-editor">EDITOR 3D</button>
+            <button type="button" class="zv-btn-ghost" id="zv-close-studio">X CERRAR</button>
+          </div>
         </header>
 
         <main class="zv-creator-workspace">
@@ -2803,27 +3039,26 @@ export class ZavotageMenuUI {
             <div class="zv-creator-toolbar"><span>VISTA · PERSPECTIVA</span><div><button type="button">X</button><button type="button">Y</button><button type="button">Z</button></div></div>
             <div class="zv-creator-preview"><div class="zv-creator-grid-floor"></div><div class="zv-creator-object">✦</div><div class="zv-creator-axis"><i class="axis-y">Y</i><i class="axis-x">X</i><i class="axis-z">Z</i></div></div>
             <div class="zv-creator-import">
-              <input class="zv-input" id="st-asset-file" type="file" accept=".glb,.gltf" />
-              <input class="zv-input" id="st-asset-url" type="text" value="/models/mapa_01.glb" placeholder="/models/mapa_01.glb" />
+              <label class="zv-input">Modelo GLB<input id="st-asset-file" type="file" accept=".glb,model/gltf-binary" /></label>
+              <label class="zv-input">Miniatura opcional<input id="st-asset-thumbnail" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" /></label>
             </div>
           </section>
 
           <aside class="zv-creator-inspector">
             <div class="zv-creator-label">PROPIEDADES DEL ACTIVO</div>
-            <label>Nombre<input class="zv-input" id="st-asset-name" type="text" placeholder="Ej. Hotel Costa" /></label>
-            <label>Tipo<select class="zv-select" id="st-asset-type"><option>SALA</option><option>PRENDA</option><option>MUEBLE</option><option>AVATAR</option><option>ACCESORIO</option><option>EFECTO LED</option></select></label>
-            <label>Categoría<select class="zv-select" id="st-asset-category"><option>Salas</option><option>Ropa</option><option>Camisas</option><option>Pantalones</option><option>Vestidos</option><option>Faldas</option><option>Swimwear</option><option>Zapatos</option><option>Bolsos</option><option>Accesorios</option><option>Sombreros</option><option>Gafas</option><option>Joyas</option><option>Peinados</option><option>Skins</option><option>Muebles</option><option>Decoración</option><option>Efectos LED</option></select></label>
-            <label>Género<select class="zv-select" id="st-asset-gender"><option>UNISEX</option><option>HOMBRE</option><option>MUJER</option></select></label>
-            <div class="zv-creator-transform"><div>TRANSFORM</div><label>X<input id="st-pos-x" type="number" value="0" /></label><label>Y<input id="st-pos-y" type="number" value="0" /></label><label>Z<input id="st-pos-z" type="number" value="0" /></label><label>ESCALA<input id="st-scale" type="number" min="0.1" max="20" step="0.1" value="1" /></label></div>
-            <label>Supply<input class="zv-input" id="st-asset-supply" type="number" min="3" max="1000" value="25" /></label>
-            <label>Precio $ZAVE<input class="zv-input" id="st-asset-zave" type="number" min="0" value="250" /></label>
+            <label>Título<input class="zv-input" id="st-asset-name" type="text" maxlength="100" placeholder="Ej. Lámpara dorada" /></label>
+            <label>Categoría obligatoria<select class="zv-select" id="st-asset-category" required><option value="">Selecciona categoría</option>${ASSET_CATEGORIES.map((category) => `<option value="${category}">${category}</option>`).join('')}</select></label>
+            <label>Tipo de publicación<select class="zv-select" id="st-asset-edition" required><option value="">Selecciona tipo</option><option value="normal">Normal</option><option value="limited">Limited Edition</option></select></label>
+            <div class="zv-upload-fee" id="st-upload-fee" role="status">Selecciona tipo para calcular el costo de subida.</div>
+            <label>Visibilidad obligatoria<select class="zv-select" id="st-asset-visibility" required><option value="">Selecciona visibilidad</option><option value="public">Público</option><option value="private">Privado</option></select></label>
+            <label>Precio de venta ($ZAVE)<input class="zv-input" id="st-asset-price" type="number" min="0" step="1" value="0" required /></label>
             <div class="zv-studio-form-error" id="st-publish-error"></div>
-            <button type="button" class="zv-btn-gold" id="st-publish-btn">PUBLICAR A TIENDA</button>
+            <button type="button" class="zv-btn-gold" id="st-publish-btn">PUBLICAR MODELO</button>
             <button type="button" class="zv-btn-ghost" id="st-server-publish">Publicar Servidor</button>
           </aside>
 
           <section class="zv-creator-assets">
-            <div class="zv-creator-assets-head"><b>INVENTARIO LIMITED EDITION (${inventory.length})</b><span>ZAVOTAGE LOBBY CENTRAL</span></div>
+            <div class="zv-creator-assets-head"><b>INVENTARIO DE JUEGO (${inventory.length})</b><span>ZAVOTAGE LOBBY CENTRAL</span></div>
             <div class="zv-studio-inventory" id="st-inv-list"></div>
           </section>
         </main>
@@ -2834,6 +3069,9 @@ export class ZavotageMenuUI {
     `;
 
     this.studioModal.querySelector('#zv-close-studio')?.addEventListener('click', () => this.closeStudio());
+    this.studioModal.querySelector('#zv-open-model-editor')?.addEventListener('click', () => {
+      void this.openModelEditor();
+    });
 
     this.studioModal.querySelector('#st-asset-file')?.addEventListener('change', (event) => {
       const input = event.target as HTMLInputElement;
@@ -2842,13 +3080,40 @@ export class ZavotageMenuUI {
       if (!file.name.toLowerCase().endsWith('.glb')) {
         const errorSlot = this.studioModal.querySelector('#st-publish-error') as HTMLDivElement;
         errorSlot.textContent = 'Selecciona un archivo terminado en .glb.';
+        input.value = '';
+        this.selectedAssetFile = undefined;
         return;
       }
-      const url = URL.createObjectURL(file);
-      const urlInput = this.studioModal.querySelector('#st-asset-url') as HTMLInputElement;
-      urlInput.value = url;
+      this.selectedAssetFile = file;
       const nameInput = this.studioModal.querySelector('#st-asset-name') as HTMLInputElement;
       if (!nameInput.value.trim()) nameInput.value = file.name.replace(/\.glb$/i, '').replace(/[-_]/g, ' ');
+    });
+    this.studioModal.querySelector('#st-asset-thumbnail')?.addEventListener('change', (event) => {
+      const input = event.target as HTMLInputElement;
+      const file = input.files?.[0];
+      if (!file) {
+        this.selectedAssetThumbnail = undefined;
+        return;
+      }
+      if (!['image/png', 'image/jpeg'].includes(file.type)) {
+        input.value = '';
+        this.selectedAssetThumbnail = undefined;
+        (this.studioModal.querySelector('#st-publish-error') as HTMLDivElement).textContent = 'La miniatura debe ser PNG o JPG.';
+        return;
+      }
+      this.selectedAssetThumbnail = file;
+    });
+
+    this.studioModal.querySelector('#st-asset-edition')?.addEventListener('change', (event) => {
+      const edition = (event.target as HTMLSelectElement).value;
+      const feeDisplay = this.studioModal.querySelector('#st-upload-fee') as HTMLDivElement;
+      if (edition !== 'normal' && edition !== 'limited') {
+        feeDisplay.textContent = 'Selecciona tipo para calcular el costo de subida.';
+        return;
+      }
+      const isLimited = edition === 'limited';
+      const fee = isLimited ? 250 : 50;
+      feeDisplay.innerHTML = `Costo de subida: <b>$ZAVE ${fee}</b>${isLimited ? ' · tarifa especial Limited Edition' : ''}`;
     });
 
     this.studioModal.querySelectorAll('[data-category]').forEach((button) => {
@@ -2857,56 +3122,84 @@ export class ZavotageMenuUI {
         button.classList.add('active');
         const category = button.getAttribute('data-category');
         const categorySelect = this.studioModal.querySelector('#st-asset-category') as HTMLSelectElement;
-        const typeSelect = this.studioModal.querySelector('#st-asset-type') as HTMLSelectElement;
-        if (category === 'Ropa' || category === 'Swimwear') typeSelect.value = 'PRENDA';
-        if (category === 'Muebles') typeSelect.value = 'MUEBLE';
-        if (category === 'Salas') typeSelect.value = 'SALA';
-        if (category === 'Accesorios') typeSelect.value = 'ACCESORIO';
-        if (category === 'Efectos LED') typeSelect.value = 'EFECTO LED';
-        if (category && category !== 'Todos' && category !== 'Avatares') {
-          const option = Array.from(categorySelect.options).find((item) => item.value === category);
-          if (option) categorySelect.value = category;
-        }
+        const categoryMap: Partial<Record<string, AssetCategory>> = {
+          Ropa: 'Avatar/Ropa',
+          Swimwear: 'Avatar/Ropa',
+          Muebles: 'Mueble',
+          Salas: 'Estructura',
+          Accesorios: 'Avatar/Ropa',
+          'Efectos LED': 'Iluminación',
+          Avatares: 'Avatar/Ropa',
+        };
+        const mappedCategory = category ? categoryMap[category] : undefined;
+        if (mappedCategory) categorySelect.value = mappedCategory;
       });
     });
 
     const showToast = (message: string): void => {
       const slot = this.studioModal.querySelector('#st-toast-slot') as HTMLDivElement;
-      slot.innerHTML = `<div class="zv-studio-toast">${message}</div>`;
+      const toast = document.createElement('div');
+      toast.className = 'zv-studio-toast';
+      toast.textContent = message;
+      slot.replaceChildren(toast);
       window.setTimeout(() => { slot.innerHTML = ''; }, 3000);
     };
 
     this.studioModal.querySelector('#st-publish-btn')?.addEventListener('click', () => {
       const publishBtn = this.studioModal.querySelector('#st-publish-btn') as HTMLButtonElement;
       const errorSlot = this.studioModal.querySelector('#st-publish-error') as HTMLDivElement;
-      const name = (this.studioModal.querySelector('#st-asset-name') as HTMLInputElement).value.trim();
-      const type = (this.studioModal.querySelector('#st-asset-type') as HTMLSelectElement).value as 'SALA' | 'PRENDA' | 'MUEBLE' | 'AVATAR' | 'ACCESORIO' | 'EFECTO LED';
-      const glbUrl = (this.studioModal.querySelector('#st-asset-url') as HTMLInputElement).value.trim();
-      const supply = parseInt((this.studioModal.querySelector('#st-asset-supply') as HTMLInputElement).value, 10);
-      const priceZAVE = parseInt((this.studioModal.querySelector('#st-asset-zave') as HTMLInputElement).value, 10) || 0;
-      const gender = (this.studioModal.querySelector('#st-asset-gender') as HTMLSelectElement).value as 'HOMBRE' | 'MUJER' | 'UNISEX';
-      const category = (this.studioModal.querySelector('#st-asset-category') as HTMLSelectElement).value as Category;
+      const title = (this.studioModal.querySelector('#st-asset-name') as HTMLInputElement).value.trim();
+      const selectedCategory = (this.studioModal.querySelector('#st-asset-category') as HTMLSelectElement).value;
+      const category = ASSET_CATEGORIES.find((value) => value === selectedCategory) ?? '';
+      const edition = (this.studioModal.querySelector('#st-asset-edition') as HTMLSelectElement).value;
+      const visibilityValue = (this.studioModal.querySelector('#st-asset-visibility') as HTMLSelectElement).value;
+      const visibility: AssetVisibility | '' = visibilityValue === 'public' || visibilityValue === 'private'
+        ? visibilityValue
+        : '';
+      const price = Number((this.studioModal.querySelector('#st-asset-price') as HTMLInputElement).value);
+      const isLimitedEdition = edition === 'limited';
+      const uploadFee = isLimitedEdition ? 250 : 50;
 
-      const publishInput = { name, type, glbUrl, supply, priceZAVE, gender, category };
-      const validationError = validatePublish(publishInput);
-      if (validationError) { errorSlot.textContent = validationError; return; }
+      if (!this.selectedAssetFile) { errorSlot.textContent = 'Selecciona un archivo .GLB para publicar.'; return; }
+      if (!title) { errorSlot.textContent = 'El título es obligatorio.'; return; }
+      if (!category) { errorSlot.textContent = 'Selecciona una categoría obligatoria.'; return; }
+      if (edition !== 'normal' && edition !== 'limited') { errorSlot.textContent = 'Selecciona Normal o Limited Edition.'; return; }
+      if (!visibility) { errorSlot.textContent = 'Selecciona visibilidad pública o privada.'; return; }
+      if (!Number.isFinite(price) || price < 0) { errorSlot.textContent = 'El precio debe ser igual o mayor que cero.'; return; }
+      if (uploadFee > this.stats.szave) { errorSlot.textContent = 'Saldo ZAVE insuficiente para pagar la subida.'; return; }
+
+      const confirmed = window.confirm(
+        `Publicar "${title}" como ${isLimitedEdition ? 'Limited Edition' : 'Normal'} con visibilidad ${visibility === 'public' ? 'Pública' : 'Privada'}.\n\nCosto de subida: $ZAVE ${uploadFee}.\n¿Confirmas la publicación?`,
+      );
+      if (!confirmed) return;
 
       errorSlot.textContent = '';
-      publishBtn.textContent = 'Procesando...';
+      publishBtn.textContent = 'SUBIENDO…';
       publishBtn.disabled = true;
-      window.setTimeout(() => {
-        try {
-          const item = createStudioItem(publishInput, `studio_${Date.now()}`);
-          this.studio.publish(publishInput);
-          showToast(`Publicado ${formatSerial(item)} en ZAVOTAGE LOBBY CENTRAL`);
-          if (this.activeTab === 'TIENDA') this.renderLimitedShopTab();
-          this.renderStudioModalContent();
-        } catch (error) {
-          publishBtn.textContent = 'PUBLICAR';
-          publishBtn.disabled = false;
-          errorSlot.textContent = error instanceof Error ? error.message : 'No se pudo publicar.';
-        }
-      }, 800);
+      void publishAsset({
+        file: this.selectedAssetFile,
+        thumbnail: this.selectedAssetThumbnail,
+        ownerUsername: this.stats.username,
+        title,
+        category,
+        isLimitedEdition,
+        visibility,
+        price,
+      }).then((asset) => {
+        this.stats.szave -= uploadFee;
+        this.selectedAssetFile = undefined;
+        this.selectedAssetThumbnail = undefined;
+        this.publicAssetsLoaded = false;
+        this.exploreFeed?.refreshAssets();
+        this.buildLayout();
+        this.renderStudioModalContent();
+        showToast(`Publicado ${asset.title} · costo pagado: $ZAVE ${uploadFee}.`);
+      }).catch((error: unknown) => {
+        console.error('No se pudo publicar el modelo.', error);
+        publishBtn.disabled = false;
+        publishBtn.textContent = 'PUBLICAR MODELO';
+        errorSlot.textContent = error instanceof Error ? error.message : 'No se pudo publicar el modelo.';
+      });
     });
 
     this.studioModal.querySelector('#st-server-publish')?.addEventListener('click', () => {
@@ -2956,6 +3249,22 @@ export class ZavotageMenuUI {
         });
         invList.appendChild(card);
       });
+    }
+  }
+
+  private async openModelEditor(): Promise<void> {
+    try {
+      const { ZavotageModelEditor } = await import('../studio/ZavotageModelEditor');
+      this.modelEditor?.dispose();
+      this.modelEditor = new ZavotageModelEditor();
+      this.modelEditor.mount(this.studioModal, () => {
+        this.modelEditor?.dispose();
+        this.modelEditor = undefined;
+        this.renderStudioModalContent();
+      });
+    } catch (error) {
+      console.error('No se pudo abrir el editor 3D de Zavotage Studio.', error);
+      this.showShopToast(error instanceof Error ? `No se pudo abrir el editor: ${error.message}` : 'No se pudo abrir el editor 3D.');
     }
   }
 }

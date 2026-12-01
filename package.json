@@ -17,6 +17,9 @@
     "vite": "^8.4.0"
   },
   "dependencies": {
+    "@gltf-transform/core": "^4.5.1",
+    "@gltf-transform/extensions": "^4.5.1",
+    "@gltf-transform/functions": "^4.5.1",
     "cannon-es": "^0.20.0",
     "firebase": "^13.4.0",
     "three": "^0.187.0"
