@@ -37,6 +37,8 @@ export class ZavotageMenuUI {
   private miPerfilPlayer: MiPerfilPlayer = { ...DEMO_MIPERFIL_PLAYER };
   private miPerfilPosts: MiPerfilPost[] = DEMO_MIPERFIL_POSTS.map((post) => ({ ...post }));
   private miPerfilTab: 'FEED' | 'EVENTOS' | 'VESTUARIO' | 'OPCIONES' = 'FEED';
+  private inventoryReturnTab = 'SERVIDORES';
+  private previewBackgroundColor = '#ffffff';
 
   private customization: CharacterCustomization;
   private studio: ZavotageStudioEngine;
@@ -45,15 +47,22 @@ export class ZavotageMenuUI {
 
   private centerContainer!: HTMLDivElement;
   private wardrobeDrawer!: HTMLDivElement;
+  private previewContainer!: HTMLDivElement;
+  private onMenuVisibility?: (isOpen: boolean, previewContainer: HTMLElement, playerId: string) => void;
+  private onPreviewBackgroundChange?: (playerId: string, color: string) => void;
 
   constructor(
     customization: CharacterCustomization,
     studio: ZavotageStudioEngine,
-    onServerChanged?: (serverId: string) => void
+    onServerChanged?: (serverId: string) => void,
+    onMenuVisibility?: (isOpen: boolean, previewContainer: HTMLElement, playerId: string) => void,
+    onPreviewBackgroundChange?: (playerId: string, color: string) => void
   ) {
     this.customization = customization;
     this.studio = studio;
     this.onServerChanged = onServerChanged;
+    this.onMenuVisibility = onMenuVisibility;
+    this.onPreviewBackgroundChange = onPreviewBackgroundChange;
 
     this.stats = {
       username: 'AV',
@@ -66,6 +75,7 @@ export class ZavotageMenuUI {
       gold: 182000,
       job: 'DESEMPLEADO',
     };
+    this.previewBackgroundColor = this.loadPreviewBackgroundColor();
 
     this.root = document.createElement('div');
     this.root.id = 'zavotage-ui-root';
@@ -77,6 +87,7 @@ export class ZavotageMenuUI {
     document.body.appendChild(this.root);
     document.body.appendChild(this.studioCornerBtn);
     document.body.appendChild(this.studioModal);
+    this.onMenuVisibility?.(true, this.previewContainer, this.stats.handle);
 
     window.addEventListener('keydown', (e) => {
       if (e.code === 'Escape' || e.code === 'Tab') {
@@ -94,11 +105,13 @@ export class ZavotageMenuUI {
     this.isOpen = true;
     this.root.style.display = 'flex';
     this.renderCenterContent();
+    this.onMenuVisibility?.(true, this.previewContainer, this.stats.handle);
   }
 
   public close(): void {
     this.isOpen = false;
     this.root.style.display = 'none';
+    this.onMenuVisibility?.(false, this.previewContainer, this.stats.handle);
   }
 
   public toggle(): void {
@@ -107,6 +120,20 @@ export class ZavotageMenuUI {
     } else {
       this.open();
     }
+  }
+
+  private loadPreviewBackgroundColor(): string {
+    try {
+      const saved = localStorage.getItem(this.previewBackgroundKey());
+      return saved && /^#[0-9a-f]{6}$/i.test(saved) ? saved : '#ffffff';
+    } catch (error) {
+      console.warn('No se pudo leer el color guardado para el fondo del personaje.', error);
+      return '#ffffff';
+    }
+  }
+
+  private previewBackgroundKey(): string {
+    return `zavotage_preview_background_${encodeURIComponent(this.stats.handle)}`;
   }
 
   private injectStyles(): void {
@@ -419,19 +446,163 @@ export class ZavotageMenuUI {
       }
 
       .zv-right-column {
-        display: flex;
-        flex-direction: column;
-        justify-content: space-between;
-        gap: 12px;
+        min-width: 0;
+        min-height: 0;
       }
 
-      .zv-right-card {
-        background: rgba(12, 14, 20, 0.82);
-        border: 1px solid rgba(255, 255, 255, 0.1);
+      .zv-player-preview {
+        position: relative;
+        width: 100%;
+        height: 100%;
+        min-height: 0;
+        overflow: hidden;
+        border: 1px solid rgba(212, 175, 55, 0.55);
         border-radius: 12px;
-        padding: 12px 14px;
-        font-size: 11px;
-        color: #d1d5db;
+        background: radial-gradient(ellipse at 50% 35%, rgba(86, 56, 13, 0.9), rgba(15, 13, 10, 0.98) 72%);
+        box-shadow: inset 0 0 36px rgba(212, 175, 55, 0.08);
+      }
+
+      .zv-player-stage {
+        position: absolute;
+        inset: 0;
+        overflow: hidden;
+      }
+
+      .zv-player-heading,
+      .zv-player-hint {
+        position: absolute;
+        z-index: 1;
+        left: 12px;
+        right: 12px;
+        text-align: center;
+        pointer-events: none;
+        text-shadow: 0 2px 8px #000;
+      }
+
+      .zv-player-heading {
+        top: 14px;
+        color: var(--zav-gold-light);
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 1.4px;
+      }
+
+      .zv-player-hint {
+        bottom: 14px;
+        color: var(--zav-bone-dim);
+        font-size: 9px;
+        letter-spacing: 1px;
+      }
+
+      .zv-player-actions {
+        position: absolute;
+        z-index: 2;
+        top: 50%;
+        right: 8px;
+        display: flex;
+        flex-direction: column;
+        align-items: flex-end;
+        gap: 9px;
+        transform: translateY(-50%);
+      }
+
+      .zv-player-action {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+        width: 42px;
+        height: 42px;
+        padding: 0 9px;
+        overflow: hidden;
+        border: 1px solid rgba(212, 175, 55, 0.65);
+        border-radius: 24px;
+        background: rgba(8, 8, 8, 0.9);
+        color: var(--zav-gold-light);
+        cursor: pointer;
+        white-space: nowrap;
+        transition: width 220ms ease, background 220ms ease, border-color 220ms ease, transform 220ms ease;
+      }
+
+      .zv-player-action:not(:disabled):hover,
+      .zv-player-action:not(:disabled):focus-visible,
+      .zv-player-action.active {
+        width: 148px;
+        border-color: var(--zav-gold-light);
+        background: rgba(30, 25, 12, 0.96);
+        transform: translateX(4px);
+      }
+
+      .zv-player-action:disabled {
+        opacity: 0.55;
+        cursor: default;
+      }
+
+      .zv-player-action-icon {
+        flex: 0 0 22px;
+        font-size: 19px;
+        line-height: 1;
+        text-align: center;
+      }
+
+      .zv-player-action-label {
+        opacity: 0;
+        font-size: 10px;
+        font-weight: 800;
+        letter-spacing: 0.5px;
+        transition: opacity 140ms ease;
+      }
+
+      .zv-player-action:not(:disabled):hover .zv-player-action-label,
+      .zv-player-action:not(:disabled):focus-visible .zv-player-action-label,
+      .zv-player-action.active .zv-player-action-label {
+        opacity: 1;
+      }
+
+      .zv-player-color-input {
+        position: fixed;
+        width: 1px;
+        height: 1px;
+        opacity: 0;
+        pointer-events: none;
+      }
+
+      .zv-scene-color-btn {
+        position: absolute;
+        z-index: 2;
+        bottom: 10px;
+        left: 10px;
+        display: flex;
+        align-items: center;
+        gap: 7px;
+        width: 38px;
+        height: 38px;
+        padding: 0 9px;
+        overflow: hidden;
+        border: 1px solid rgba(255, 255, 255, 0.65);
+        border-radius: 22px;
+        background: rgba(8, 8, 8, 0.88);
+        color: #fff;
+        cursor: pointer;
+        transition: width 200ms ease, background 200ms ease;
+      }
+
+      .zv-scene-color-btn:hover,
+      .zv-scene-color-btn:focus-visible {
+        width: 106px;
+        background: rgba(8, 8, 8, 0.98);
+      }
+
+      .zv-scene-color-label {
+        opacity: 0;
+        font-size: 9px;
+        font-weight: 800;
+        white-space: nowrap;
+        transition: opacity 140ms ease;
+      }
+
+      .zv-scene-color-btn:hover .zv-scene-color-label,
+      .zv-scene-color-btn:focus-visible .zv-scene-color-label {
+        opacity: 1;
       }
 
       #zavotage-studio-corner-btn {
@@ -614,10 +785,12 @@ export class ZavotageMenuUI {
         // PASES es pantalla completa con transición a negro — NO cambia el centro, NO destruye nada.
         // El menú queda detrás, al cerrar Pases vuelves al tab donde estabas.
         if (tab === 'PASES') {
+          this.setPlayerActionActive('');
           this.openPasesOverlay();
           return;
         }
         this.activeTab = tab;
+        this.setPlayerActionActive('');
         sidebar.querySelectorAll('.zv-nav-btn').forEach((el) => el.classList.remove('active'));
         btn.classList.add('active');
         this.renderCenterContent();
@@ -638,20 +811,60 @@ export class ZavotageMenuUI {
     const rightCol = document.createElement('div');
     rightCol.className = 'zv-right-column';
     rightCol.innerHTML = `
-      <div class="zv-right-card">
-        <div style="font-size:10px;letter-spacing:1.4px;color:#9ca3af;">ESTADO DE CONEXIÓN</div>
-        <div style="font-size:13px;font-weight:800;color:#34d399;margin-top:4px;">● LOBBY ESTABLE</div>
-        <div style="font-size:11px;color:#9ca3af;margin-top:4px;">
-          Selecciona un servidor/sala o crea uno propio con modelos .GLB en Zavotage Studio.
+      <div class="zv-player-preview">
+        <div class="zv-player-stage"></div>
+        <div class="zv-player-heading">TU PERSONAJE</div>
+        <div class="zv-player-hint">ARRASTRA PARA GIRAR</div>
+        <div class="zv-player-actions">
+          <button type="button" class="zv-player-action" data-player-action="wardrobe" aria-label="Mi ropa" title="Mi ropa">
+            <span class="zv-player-action-icon">👕</span><span class="zv-player-action-label">Mi ropa</span>
+          </button>
+          <button type="button" class="zv-player-action" data-player-action="inventory" aria-label="Mi inventario" title="Mi inventario">
+            <span class="zv-player-action-icon">🎒</span><span class="zv-player-action-label">Mi inventario</span>
+          </button>
+          <button type="button" class="zv-player-action" data-player-action="reserved" aria-label="Espacio reservado para una función futura" title="Reservado" disabled></button>
+          <button type="button" class="zv-player-action" data-player-action="skin" aria-label="Cambiar tono de piel" title="Tono de piel">
+            <span class="zv-player-action-icon">🧑🏽</span><span class="zv-player-action-label">Tono de piel</span>
+          </button>
         </div>
-      </div>
-      <div class="zv-right-card" style="margin-bottom:44px;">
-        <div style="font-weight:700;color:#fbbf24;margin-bottom:4px;">CONTROLES</div>
-        <div>• Arrastra clic izq: Girar cámara</div>
-        <div>• WASD / Flechas: Caminar</div>
-        <div>• [ESC / TAB]: Menú Lobby</div>
+        <button type="button" class="zv-scene-color-btn" data-action="scene-color" aria-label="Cambiar color del fondo">
+          <span>🎨</span><span class="zv-scene-color-label">Fondo</span>
+        </button>
+        <input type="color" class="zv-player-color-input" data-input="scene-color" value="${this.previewBackgroundColor}" aria-label="Color del fondo de la escena" />
+        <input type="color" class="zv-player-color-input" data-input="skin-color" value="${this.customization.getAppearance().skinColor}" aria-label="Tono de piel" />
       </div>
     `;
+    this.previewContainer = rightCol.querySelector('.zv-player-stage') as HTMLDivElement;
+    rightCol.querySelector('[data-player-action="wardrobe"]')?.addEventListener('click', () => {
+      this.setPlayerActionActive('wardrobe');
+      this.activeTab = 'MI PERFIL';
+      this.miPerfilTab = 'VESTUARIO';
+      this.activateSidebarTab('MI PERFIL');
+      this.renderCenterContent();
+    });
+    rightCol.querySelector('[data-player-action="inventory"]')?.addEventListener('click', () => {
+      this.inventoryReturnTab = this.activeTab === 'INVENTARIO' ? this.inventoryReturnTab : this.activeTab;
+      this.activeTab = 'INVENTARIO';
+      this.setPlayerActionActive('inventory');
+      this.activateSidebarTab('');
+      this.renderCenterContent();
+    });
+    rightCol.querySelector('[data-player-action="skin"]')?.addEventListener('click', () => {
+      this.setPlayerActionActive('skin');
+      (rightCol.querySelector('[data-input="skin-color"]') as HTMLInputElement).click();
+    });
+    rightCol.querySelector('[data-input="skin-color"]')?.addEventListener('input', (event) => {
+      this.customization.updateAppearance({
+        skinColor: (event.currentTarget as HTMLInputElement).value,
+      });
+    });
+    rightCol.querySelector('[data-action="scene-color"]')?.addEventListener('click', () => {
+      (rightCol.querySelector('[data-input="scene-color"]') as HTMLInputElement).click();
+    });
+    rightCol.querySelector('[data-input="scene-color"]')?.addEventListener('input', (event) => {
+      this.previewBackgroundColor = (event.currentTarget as HTMLInputElement).value;
+      this.onPreviewBackgroundChange?.(this.stats.handle, this.previewBackgroundColor);
+    });
 
     main.appendChild(sidebar);
     main.appendChild(this.centerContainer);
@@ -726,6 +939,11 @@ export class ZavotageMenuUI {
 
     if (this.activeTab === 'RECOMPENSAS') {
       this.renderRecompensasPanel();
+      return;
+    }
+
+    if (this.activeTab === 'INVENTARIO') {
+      this.renderInventoryTab();
       return;
     }
 
@@ -844,6 +1062,63 @@ export class ZavotageMenuUI {
         headScale: parseFloat((e.target as HTMLInputElement).value),
       });
       this.renderCenterContent();
+    });
+  }
+
+  private renderInventoryTab(): void {
+    const inventory = this.studio.getInventory();
+    const blueprints = this.studio.getBlueprints();
+    this.centerContainer.innerHTML = `
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;">
+        <div>
+          <div style="font-size:16px;font-weight:800;letter-spacing:1.5px;">MI INVENTARIO</div>
+          <div style="font-size:11px;color:#9ca3af;">${inventory.length} artículos de edición limitada</div>
+        </div>
+        <button type="button" class="zv-btn-ghost" id="zv-inventory-back">VOLVER</button>
+      </div>
+      <div class="zv-studio-inventory" id="zv-player-inventory-list"></div>
+    `;
+
+    const list = this.centerContainer.querySelector('#zv-player-inventory-list') as HTMLDivElement;
+    if (inventory.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'zv-studio-section';
+      empty.textContent = 'Tu inventario está vacío por ahora.';
+      list.appendChild(empty);
+    } else {
+      inventory.forEach((instance) => {
+        const blueprint = blueprints.find((entry) => entry.id === instance.blueprintId);
+        const item = document.createElement('article');
+        item.className = 'zv-studio-item';
+
+        const name = document.createElement('strong');
+        name.textContent = blueprint?.name ?? 'Artículo limitado';
+        const details = document.createElement('div');
+        details.style.cssText = 'margin-top:8px;color:var(--zav-bone-dim);font-size:11px;';
+        details.textContent = `Serie #${String(instance.serialNumber).padStart(3, '0')} / ${String(instance.maxSupply).padStart(3, '0')} · ${blueprint?.category ?? 'Artículo'}`;
+
+        item.append(name, details);
+        list.appendChild(item);
+      });
+    }
+
+    this.centerContainer.querySelector('#zv-inventory-back')?.addEventListener('click', () => {
+      this.activeTab = this.inventoryReturnTab;
+      this.setPlayerActionActive('');
+      this.activateSidebarTab(this.activeTab);
+      this.renderCenterContent();
+    });
+  }
+
+  private activateSidebarTab(tab: string): void {
+    this.root.querySelectorAll<HTMLButtonElement>('.zv-nav-btn').forEach((button) => {
+      button.classList.toggle('active', button.textContent === tab);
+    });
+  }
+
+  private setPlayerActionActive(action: string): void {
+    this.root.querySelectorAll<HTMLButtonElement>('.zv-player-action').forEach((button) => {
+      button.classList.toggle('active', button.dataset.playerAction === action);
     });
   }
 

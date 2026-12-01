@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { AssetLoader } from '../core/AssetLoader';
+import { PhysicsWorld } from './PhysicsWorld';
 import type { StudioItem, GiftPayload, CartItem, PublishInput } from '../data/StudioItem';
 import { validatePublish, createStudioItem, filterStoreItems } from '../data/StudioItem';
 
@@ -51,6 +52,7 @@ export interface ServerRoom {
 
 export class ZavotageStudioEngine {
     public readonly worldGroup: THREE.Group;
+    public readonly physics: PhysicsWorld;
     private loader: AssetLoader;
     private blueprints: Map<string, LimitedAssetBlueprint> = new Map();
     private inventory: OwnedLimitedInstance[] = [];
@@ -65,8 +67,9 @@ export class ZavotageStudioEngine {
     private soldCount = 0;
     private giftedCount = 0;
 
-    constructor(loader: AssetLoader) {
+    constructor(loader: AssetLoader, physics?: PhysicsWorld) {
         this.loader = loader;
+        this.physics = physics ?? new PhysicsWorld();
         this.worldGroup = new THREE.Group();
         this.worldGroup.name = 'Zavotage_Server_World';
 
@@ -202,6 +205,22 @@ export class ZavotageStudioEngine {
             this.inventory = this.inventory.filter((entry) => entry.blueprintId !== itemId);
         }
         this.storeItems = this.storeItems.filter((item) => item.id !== itemId);
+
+        const activeServer = this.getActiveServer();
+        const remainingObjects: PlacedWorldObject[] = [];
+        for (const placed of activeServer.placedObjects) {
+            if (placed.blueprintId === itemId) {
+                const mesh = this.spawnedMeshes.get(placed.uid);
+                if (mesh) {
+                    this.worldGroup.remove(mesh);
+                    this.spawnedMeshes.delete(placed.uid);
+                }
+                this.physics.removeObjectBodies(placed.uid);
+            } else {
+                remainingObjects.push(placed);
+            }
+        }
+        activeServer.placedObjects = remainingObjects;
     }
 
     public mintLimitedCopy(blueprintId: string, buyer = 'AV'): OwnedLimitedInstance | null {
@@ -367,6 +386,11 @@ export class ZavotageStudioEngine {
 
         this.worldGroup.add(obj);
         this.spawnedMeshes.set(item.uid, obj);
+
+        const isTerrainLike = item.category === 'MONTANA' || item.category === 'SALA';
+        this.physics.registerStaticObject(item.uid, obj, {
+            useTrimesh: isTerrainLike,
+        });
     }
 
     private clearSpawnedObjects(): void {
@@ -374,5 +398,6 @@ export class ZavotageStudioEngine {
             this.worldGroup.remove(obj);
         });
         this.spawnedMeshes.clear();
+        this.physics.clearAllStaticBodies();
     }
 }

@@ -1,13 +1,26 @@
 import * as THREE from 'three';
 
+interface PlayerPreviewScene {
+    scene: THREE.Scene;
+    room: THREE.Group;
+    character: THREE.Object3D;
+    backdrop: THREE.MeshBasicMaterial;
+}
+
 export class Engine {
     public scene: THREE.Scene;
     public camera: THREE.PerspectiveCamera;
     public renderer: THREE.WebGLRenderer;
     private clock: THREE.Clock;
     private onUpdateCallback?: (delta: number) => void;
+    private renderTarget: HTMLElement | null = null;
+    private resizeObserver?: ResizeObserver;
+    private readonly container: HTMLElement;
+    private playerPreviewScenes = new Map<string, PlayerPreviewScene>();
+    private activePlayerPreviewId: string | null = null;
 
     constructor(container: HTMLElement) {
+        this.container = container;
         // Escena y atmósfera base
         this.scene = new THREE.Scene();
         this.scene.background = new THREE.Color(0x0b1016);
@@ -35,6 +48,103 @@ export class Engine {
         this.setupTestWorld();
 
         window.addEventListener('resize', () => this.onResize());
+    }
+
+    public setRenderTarget(target: HTMLElement | null): void {
+        this.resizeObserver?.disconnect();
+        this.resizeObserver = undefined;
+        this.renderTarget = target;
+
+        const parent = target ?? this.container;
+        if (this.renderer.domElement.parentElement !== parent) {
+            parent.appendChild(this.renderer.domElement);
+        }
+
+        const canvas = this.renderer.domElement;
+        canvas.style.position = target ? 'absolute' : '';
+        canvas.style.inset = target ? '0' : '';
+        canvas.style.display = 'block';
+
+        if (target) {
+            this.resizeObserver = new ResizeObserver(() => this.onResize());
+            this.resizeObserver.observe(target);
+        }
+
+        this.onResize();
+    }
+
+    public setPlayerPreview(playerId: string, character: THREE.Object3D, enabled: boolean): void {
+        let preview = this.playerPreviewScenes.get(playerId);
+        if (!preview) {
+            const backgroundColor = this.loadPreviewBackground(playerId);
+            const scene = new THREE.Scene();
+            scene.background = new THREE.Color(backgroundColor);
+
+            const room = new THREE.Group();
+            const white = new THREE.MeshStandardMaterial({
+                color: 0xffffff,
+                roughness: 0.92,
+                side: THREE.DoubleSide,
+            });
+            const addRoomPart = (geometry: THREE.BufferGeometry, position: THREE.Vector3): void => {
+                const part = new THREE.Mesh(geometry, white);
+                part.position.copy(position);
+                part.receiveShadow = true;
+                room.add(part);
+            };
+
+            addRoomPart(new THREE.BoxGeometry(36, 0.4, 36), new THREE.Vector3(0, 0.55, 0));
+            addRoomPart(new THREE.BoxGeometry(0.4, 29, 36), new THREE.Vector3(-18, 14.8, 0));
+            addRoomPart(new THREE.BoxGeometry(0.4, 29, 36), new THREE.Vector3(18, 14.8, 0));
+            addRoomPart(new THREE.BoxGeometry(36, 0.4, 36), new THREE.Vector3(0, 29.4, 0));
+
+            const backdrop = new THREE.MeshBasicMaterial({
+                color: backgroundColor,
+                side: THREE.DoubleSide,
+            });
+            const backdropPanel = new THREE.Mesh(new THREE.PlaneGeometry(35.6, 28.6), backdrop);
+            backdropPanel.position.set(0, 14.8, -17.8);
+            room.add(backdropPanel);
+            scene.add(room);
+
+            scene.add(new THREE.HemisphereLight(0xffffff, 0xd8d8d8, 2));
+            const keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
+            keyLight.position.set(8, 22, 12);
+            scene.add(keyLight);
+
+            preview = { scene, room, character, backdrop };
+            this.playerPreviewScenes.set(playerId, preview);
+        } else {
+            preview.character = character;
+        }
+
+        if (enabled) {
+            preview.scene.add(character);
+            preview.room.position.copy(character.position);
+            this.activePlayerPreviewId = playerId;
+        } else if (this.activePlayerPreviewId === playerId) {
+            this.scene.add(character);
+            this.activePlayerPreviewId = null;
+        }
+    }
+
+    public setPlayerPreviewBackground(playerId: string, color: string): void {
+        if (!/^#[0-9a-f]{6}$/i.test(color)) {
+            throw new Error(`Color de fondo inválido: ${color}`);
+        }
+
+        const preview = this.playerPreviewScenes.get(playerId);
+        if (!preview) {
+            throw new Error(`No existe una escena de vista previa para "${playerId}".`);
+        }
+
+        preview.scene.background = new THREE.Color(color);
+        preview.backdrop.color.set(color);
+        try {
+            localStorage.setItem(this.previewBackgroundKey(playerId), color);
+        } catch (error) {
+            console.warn('No se pudo guardar el fondo personalizado del personaje.', error);
+        }
     }
 
     private setupBaseLights(): void {
@@ -72,13 +182,40 @@ export class Engine {
         this.renderer.setAnimationLoop(() => {
             const delta = this.clock.getDelta();
             if (this.onUpdateCallback) this.onUpdateCallback(delta);
-            this.renderer.render(this.scene, this.camera);
+            const preview = this.activePlayerPreviewId
+                ? this.playerPreviewScenes.get(this.activePlayerPreviewId)
+                : undefined;
+            if (preview) {
+                preview.room.position.copy(preview.character.position);
+                this.renderer.render(preview.scene, this.camera);
+            } else {
+                this.renderer.render(this.scene, this.camera);
+            }
         });
     }
 
+    private loadPreviewBackground(playerId: string): string {
+        try {
+            const saved = localStorage.getItem(this.previewBackgroundKey(playerId));
+            return saved && /^#[0-9a-f]{6}$/i.test(saved) ? saved : '#ffffff';
+        } catch (error) {
+            console.warn('No se pudo leer el fondo guardado del personaje.', error);
+            return '#ffffff';
+        }
+    }
+
+    private previewBackgroundKey(playerId: string): string {
+        return `zavotage_preview_background_${encodeURIComponent(playerId)}`;
+    }
+
     private onResize(): void {
-        this.camera.aspect = window.innerWidth / window.innerHeight;
+        const bounds = this.renderTarget?.getBoundingClientRect();
+        const width = bounds ? bounds.width : window.innerWidth;
+        const height = bounds ? bounds.height : window.innerHeight;
+        if (width <= 0 || height <= 0) return;
+
+        this.camera.aspect = width / height;
         this.camera.updateProjectionMatrix();
-        this.renderer.setSize(window.innerWidth, window.innerHeight);
+        this.renderer.setSize(width, height);
     }
 }

@@ -1,9 +1,13 @@
 import * as THREE from 'three';
+import * as CANNON from 'cannon-es';
 import { AssetLoader } from '../core/AssetLoader';
 import { InputManager } from '../core/InputManager';
+import { PhysicsWorld } from '../studio/PhysicsWorld';
 
 export class Player {
     public readonly object: THREE.Group;
+    public body?: CANNON.Body;
+    private physics?: PhysicsWorld;
     private mixer?: THREE.AnimationMixer;
     private actions: Map<string, THREE.AnimationAction> = new Map();
     private currentAnim: string | null = null;
@@ -11,16 +15,38 @@ export class Player {
     // Movimiento y orientación del personaje
     private moveSpeed = 7.5;
     private modelYawOffset = -Math.PI / 2;
+    private capsuleHalfHeight = 0.875;
 
     // Cámara orbital alrededor del personaje (más alejada para encuadre amplio)
     private cameraYaw = 0;
     private cameraPitch = 0.42;
     private cameraDistance = 17;
+    private readonly gameplayCameraDistance = 17;
+    private previewCameraDistance = 17;
+    private previewLookAtOffset = 1.8;
+    private isMenuPreview = false;
     private lookSensitivity = 0.006;
 
     constructor() {
         this.object = new THREE.Group();
         this.object.name = 'Player_Rig';
+    }
+
+    public attachPhysics(physics: PhysicsWorld): void {
+        this.physics = physics;
+        this.body = physics.createPlayerBody(0.42, this.capsuleHalfHeight * 2, 70);
+        this.syncBodyToObject();
+    }
+
+    public syncBodyToObject(): void {
+        if (!this.body) return;
+        this.body.position.set(
+            this.object.position.x,
+            this.object.position.y + this.capsuleHalfHeight,
+            this.object.position.z
+        );
+        this.body.velocity.set(0, 0, 0);
+        this.body.angularVelocity.set(0, 0, 0);
     }
 
     public async loadRig(loader: AssetLoader, url: string): Promise<void> {
@@ -36,6 +62,18 @@ export class Player {
         });
 
         this.object.add(model);
+        model.updateMatrixWorld(true);
+        const modelBounds = new THREE.Box3().setFromObject(model);
+        const modelSize = modelBounds.getSize(new THREE.Vector3());
+        if (modelSize.y > 0) {
+            this.previewLookAtOffset =
+                modelBounds.getCenter(new THREE.Vector3()).y + modelSize.y * 0.04;
+            this.previewCameraDistance = Math.max(
+                3.6,
+                modelSize.y / (2 * Math.tan(THREE.MathUtils.degToRad(35)) * 0.72)
+            );
+            if (this.isMenuPreview) this.cameraDistance = this.previewCameraDistance;
+        }
 
         if (gltf.animations && gltf.animations.length > 0) {
             this.mixer = new THREE.AnimationMixer(model);
@@ -63,6 +101,12 @@ export class Player {
         this.currentAnim = name;
     }
 
+    public setMenuPreview(enabled: boolean): void {
+        this.isMenuPreview = enabled;
+        this.cameraDistance = enabled ? this.previewCameraDistance : this.gameplayCameraDistance;
+        if (!enabled) this.syncBodyToObject();
+    }
+
     public update(
         delta: number,
         input: InputManager,
@@ -79,7 +123,9 @@ export class Player {
         );
 
         // 2. Movimiento relativo a la dirección horizontal de la cámara
-        const { x, z } = input.getMovementAxis();
+        const { x, z } = this.isMenuPreview
+            ? { x: 0, z: 0 }
+            : input.getMovementAxis();
         const isMoving = x !== 0 || z !== 0;
 
         if (isMoving) {
@@ -110,8 +156,16 @@ export class Player {
                     : this.object.position.y;
 
                 if (nextGroundY !== null) {
-                    this.object.position.x = nextX;
-                    this.object.position.z = nextZ;
+                    if (this.body) {
+                        this.body.velocity.x = moveDir.x * this.moveSpeed;
+                        this.body.velocity.z = moveDir.z * this.moveSpeed;
+                    } else {
+                        this.object.position.x = nextX;
+                        this.object.position.z = nextZ;
+                    }
+                } else if (this.body) {
+                    this.body.velocity.x = 0;
+                    this.body.velocity.z = 0;
                 }
 
                 // Gira suavemente hacia donde camina aplicando tu ajuste de -Math.PI / 2
@@ -124,10 +178,30 @@ export class Player {
                 currentQuat.slerp(targetQuat, Math.min(1, delta * 14));
                 this.object.quaternion.copy(currentQuat);
             }
+        } else if (this.body) {
+            this.body.velocity.x = 0;
+            this.body.velocity.z = 0;
         }
 
-        // 3. Ajusta la altura Y para que los pies sigan el relieve del mapa
-        if (getGroundHeight) {
+        // 3. Ajusta la altura Y para que los pies sigan el relieve del mapa o el cuerpo físico
+        if (this.body && this.physics && !this.isMenuPreview) {
+            const groundY = getGroundHeight
+                ? getGroundHeight(this.body.position.x, this.body.position.z)
+                : null;
+
+            const syncedY =
+                groundY !== null
+                    ? Math.max(groundY, this.body.position.y - this.capsuleHalfHeight)
+                    : this.body.position.y - this.capsuleHalfHeight;
+
+            this.object.position.x = this.body.position.x;
+            this.object.position.z = this.body.position.z;
+            this.object.position.y = THREE.MathUtils.lerp(
+                this.object.position.y,
+                syncedY,
+                Math.min(1, delta * 20)
+            );
+        } else if (getGroundHeight && !this.isMenuPreview) {
             const groundY = getGroundHeight(this.object.position.x, this.object.position.z);
             if (groundY !== null) {
                 this.object.position.y = THREE.MathUtils.lerp(
@@ -141,7 +215,7 @@ export class Player {
         // 4. Calcula posición orbital de la cámara y enfoca al personaje
         const targetPos = new THREE.Vector3(
             this.object.position.x,
-            this.object.position.y + 1.8,
+            this.object.position.y + (this.isMenuPreview ? this.previewLookAtOffset : 1.8),
             this.object.position.z
         );
 

@@ -19,6 +19,8 @@ const mapBuilder = new MapBuilder(5);
 const customization = new CharacterCustomization();
 const studio = new ZavotageStudioEngine(loader);
 
+player.attachPhysics(studio.physics);
+
 const placeholder = engine.scene.getObjectByName('Placeholder_Player');
 if (placeholder) placeholder.visible = false;
 
@@ -26,7 +28,7 @@ engine.scene.add(mapBuilder.root);
 engine.scene.add(studio.worldGroup);
 engine.scene.add(player.object);
 
-  new ZavotageMenuUI(customization, studio, (serverId) => {
+new ZavotageMenuUI(customization, studio, (serverId) => {
   const active = studio.getActiveServer();
   // En el Lobby ocultamos el terreno pesado; en servidores activamos el mundo
   mapBuilder.root.visible = !active.isLobby;
@@ -35,6 +37,13 @@ engine.scene.add(player.object);
   } else {
     player.object.position.set(0, 2, 0);
   }
+  player.syncBodyToObject();
+}, (isOpen, previewContainer, playerId) => {
+  player.setMenuPreview(isOpen);
+  engine.setPlayerPreview(playerId, player.object, isOpen);
+  engine.setRenderTarget(isOpen ? previewContainer : null);
+}, (playerId, color) => {
+  engine.setPlayerPreviewBackground(playerId, color);
 });
 
 async function initScene(): Promise<void> {
@@ -43,6 +52,7 @@ async function initScene(): Promise<void> {
     await player.loadRig(loader, '/models/prueba.glb');
 
     player.object.position.copy(mapBuilder.spawnPoint);
+    player.syncBodyToObject();
     customization.bindCharacter(player.object);
 
     // Inicia en el Lobby principal estable
@@ -56,6 +66,7 @@ async function initScene(): Promise<void> {
 void initScene();
 
 engine.start((delta) => {
+  studio.physics.step(delta);
   const active = studio.getActiveServer();
   player.update(delta, input, engine.camera, (x, z) => {
     if (active.isLobby) return 0;
