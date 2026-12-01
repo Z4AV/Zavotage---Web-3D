@@ -4,7 +4,7 @@ interface PlayerPreviewScene {
     scene: THREE.Scene;
     room: THREE.Group;
     character: THREE.Object3D;
-    backdrop: THREE.MeshBasicMaterial;
+    roomMaterial: THREE.MeshBasicMaterial;
 }
 
 export class Engine {
@@ -18,6 +18,7 @@ export class Engine {
     private readonly container: HTMLElement;
     private playerPreviewScenes = new Map<string, PlayerPreviewScene>();
     private activePlayerPreviewId: string | null = null;
+    private outfitPreviewRenderer?: THREE.WebGLRenderer;
 
     constructor(container: HTMLElement) {
         this.container = container;
@@ -81,15 +82,13 @@ export class Engine {
             scene.background = new THREE.Color(backgroundColor);
 
             const room = new THREE.Group();
-            const white = new THREE.MeshStandardMaterial({
+            const roomMaterial = new THREE.MeshBasicMaterial({
                 color: 0xffffff,
-                roughness: 0.92,
                 side: THREE.DoubleSide,
             });
             const addRoomPart = (geometry: THREE.BufferGeometry, position: THREE.Vector3): void => {
-                const part = new THREE.Mesh(geometry, white);
+                const part = new THREE.Mesh(geometry, roomMaterial);
                 part.position.copy(position);
-                part.receiveShadow = true;
                 room.add(part);
             };
 
@@ -98,21 +97,15 @@ export class Engine {
             addRoomPart(new THREE.BoxGeometry(0.4, 29, 36), new THREE.Vector3(18, 14.8, 0));
             addRoomPart(new THREE.BoxGeometry(36, 0.4, 36), new THREE.Vector3(0, 29.4, 0));
 
-            const backdrop = new THREE.MeshBasicMaterial({
-                color: backgroundColor,
-                side: THREE.DoubleSide,
-            });
-            const backdropPanel = new THREE.Mesh(new THREE.PlaneGeometry(35.6, 28.6), backdrop);
-            backdropPanel.position.set(0, 14.8, -17.8);
-            room.add(backdropPanel);
             scene.add(room);
+            roomMaterial.color.set(backgroundColor);
 
             scene.add(new THREE.HemisphereLight(0xffffff, 0xd8d8d8, 2));
             const keyLight = new THREE.DirectionalLight(0xffffff, 2.4);
             keyLight.position.set(8, 22, 12);
             scene.add(keyLight);
 
-            preview = { scene, room, character, backdrop };
+            preview = { scene, room, character, roomMaterial };
             this.playerPreviewScenes.set(playerId, preview);
         } else {
             preview.character = character;
@@ -139,12 +132,61 @@ export class Engine {
         }
 
         preview.scene.background = new THREE.Color(color);
-        preview.backdrop.color.set(color);
+        preview.roomMaterial.color.set(color);
         try {
             localStorage.setItem(this.previewBackgroundKey(playerId), color);
         } catch (error) {
             console.warn('No se pudo guardar el fondo personalizado del personaje.', error);
         }
+    }
+
+    public captureCharacterPreview(character: THREE.Object3D): string {
+        const scene = new THREE.Scene();
+        scene.background = new THREE.Color(0x171717);
+
+        character.position.set(0, 0, 0);
+        character.updateMatrixWorld(true);
+        const bounds = new THREE.Box3().setFromObject(character);
+        if (bounds.isEmpty()) {
+            throw new Error('No se pudo calcular el tamaño del personaje para la vista del outfit.');
+        }
+
+        const size = bounds.getSize(new THREE.Vector3());
+        const center = bounds.getCenter(new THREE.Vector3());
+        character.position.set(-center.x, -bounds.min.y, -center.z);
+        character.updateMatrixWorld(true);
+        scene.add(character);
+
+        scene.add(new THREE.HemisphereLight(0xffffff, 0x777777, 2));
+        const keyLight = new THREE.DirectionalLight(0xffffff, 2.2);
+        keyLight.position.set(4, 8, 6);
+        scene.add(keyLight);
+
+        const width = 280;
+        const height = 360;
+        const camera = new THREE.PerspectiveCamera(32, width / height, 0.1, 100);
+        const target = new THREE.Vector3(0, size.y * 0.52, 0);
+        const halfFov = THREE.MathUtils.degToRad(camera.fov / 2);
+        const distance = Math.max(
+            size.y / (2 * Math.tan(halfFov)),
+            size.x / (2 * Math.tan(halfFov) * camera.aspect),
+            size.z / (2 * Math.tan(halfFov) * camera.aspect)
+        ) * 1.18;
+        camera.position.set(0, target.y + size.y * 0.015, distance);
+        camera.lookAt(target);
+
+        const renderer = this.outfitPreviewRenderer ?? new THREE.WebGLRenderer({
+            antialias: true,
+            preserveDrawingBuffer: true,
+            powerPreference: 'low-power',
+        });
+        this.outfitPreviewRenderer = renderer;
+        renderer.setPixelRatio(1);
+        renderer.setSize(width, height);
+        renderer.outputColorSpace = THREE.SRGBColorSpace;
+
+        renderer.render(scene, camera);
+        return renderer.domElement.toDataURL('image/webp', 0.82);
     }
 
     private setupBaseLights(): void {

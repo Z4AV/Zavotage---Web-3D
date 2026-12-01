@@ -1,5 +1,6 @@
 import * as THREE from 'three';
 import { AssetLoader } from '../core/AssetLoader';
+import { clone as cloneSkeleton } from 'three/examples/jsm/utils/SkeletonUtils.js';
 import { DEFAULT_APPEARANCE } from '../types/game.types';
 import type { CharacterAppearance } from '../types/game.types';
 
@@ -51,11 +52,33 @@ export class CharacterCustomization {
     public applyAll(): void {
         if (!this.targetRoot) return;
 
-        const skinCol = new THREE.Color(this.appearance.skinColor);
-        const shirtCol = new THREE.Color(this.appearance.shirtColor);
-        const pantsCol = new THREE.Color(this.appearance.pantsColor);
+        this.applyAppearanceTo(this.targetRoot, this.appearance);
+    }
 
-        this.targetRoot.traverse((child) => {
+    public createCharacterPreviewClone(appearance: CharacterAppearance): THREE.Object3D {
+        if (!this.targetRoot) {
+            throw new Error('El personaje todavía no está cargado; no se puede crear una vista previa.');
+        }
+
+        const clone = cloneSkeleton(this.targetRoot);
+        clone.traverse((child) => {
+            if (!(child as THREE.Mesh).isMesh) return;
+            const mesh = child as THREE.Mesh;
+            mesh.material = Array.isArray(mesh.material)
+                ? mesh.material.map((material) => material.clone())
+                : mesh.material.clone();
+        });
+        clone.rotation.y -= THREE.MathUtils.degToRad(45);
+        this.applyAppearanceTo(clone, appearance);
+        return clone;
+    }
+
+    private applyAppearanceTo(root: THREE.Object3D, appearance: CharacterAppearance): void {
+        const skinCol = new THREE.Color(appearance.skinColor);
+        const shirtCol = new THREE.Color(appearance.shirtColor);
+        const pantsCol = new THREE.Color(appearance.pantsColor);
+
+        root.traverse((child) => {
             if (!(child as THREE.Mesh).isMesh) return;
             const mesh = child as THREE.Mesh;
             const name = mesh.name.toLowerCase();
@@ -97,12 +120,12 @@ export class CharacterCustomization {
 
             // Escala de cabeza si la malla se identifica como cabeza
             if (name.includes('head') || name.includes('cabeza')) {
-                mesh.scale.setScalar(this.appearance.headScale);
+                mesh.scale.setScalar(appearance.headScale);
             }
         });
 
         // Escala general del cuerpo
-        this.targetRoot.scale.setScalar(this.appearance.bodyScale);
+        root.scale.setScalar(appearance.bodyScale);
     }
 
     public async attachAccessoryToBone(

@@ -1,8 +1,10 @@
+import type { User } from 'firebase/auth';
 import { CharacterCustomization } from '../systems/CharacterCustomization';
 import { ZavotageStudioEngine } from '../studio/ZavotageStudioEngine';
 import type { SpaceCategory } from '../studio/ZavotageStudioEngine';
 import type { CharacterAppearance } from '../types/game.types';
 import type { StudioItem, Category } from '../data/StudioItem';
+import { isFirebaseConfigured } from '../services/firebaseConfig';
 import { formatSerial, validatePublish, createStudioItem, filterStoreItems } from '../data/StudioItem';
 import { renderCrewsPanel, initCrewsPanel, CREWS_CSS, DEMO_CREWS, DEMO_PLAYER, type Crew } from './ZavotageCrewsPanel';
 import { renderRecompensasPanel, RECOMPENSAS_CSS, DEMO_REWARDS, DEMO_PLAYER as DEMO_REWARD_PLAYER, type RewardItem } from './ZavotageRecompensasPanel';
@@ -21,13 +23,31 @@ export interface PlayerHudStats {
   job: string;
 }
 
+interface SavedOutfit {
+  id: string;
+  name: string;
+  clothing: {
+    shirtColor: string;
+    pantsColor: string;
+  };
+  equippedItems: Array<{ slot: string; itemId: string }>;
+  previewImage?: string;
+  previewVersion?: number;
+  savedAt: number;
+}
+
+const OUTFIT_PREVIEW_VERSION = 2;
+
 export class ZavotageMenuUI {
   private root: HTMLDivElement;
   private studioCornerBtn!: HTMLButtonElement;
   private studioModal!: HTMLDivElement;
   private isOpen = true;
   private isStudioOpen = false;
-  private activeTab = 'SERVIDORES';
+  private authMode: 'login' | 'register' = 'login';
+  private authOverlay!: HTMLDivElement;
+  private currentUserId = '';
+  private activeTab = 'MI PERFIL';
   private shopQuery = '';
   private shopCategory = 'Todos';
   private shopGender: 'HOMBRE' | 'MUJER' | 'UNISEX' | '' = '';
@@ -38,6 +58,9 @@ export class ZavotageMenuUI {
   private miPerfilPosts: MiPerfilPost[] = DEMO_MIPERFIL_POSTS.map((post) => ({ ...post }));
   private miPerfilTab: 'FEED' | 'EVENTOS' | 'VESTUARIO' | 'OPCIONES' = 'FEED';
   private inventoryReturnTab = 'SERVIDORES';
+  private wardrobeReturnTab = 'SERVIDORES';
+  private outfitsReturnTab = 'SERVIDORES';
+  private outfits: SavedOutfit[] = [];
   private previewBackgroundColor = '#ffffff';
 
   private customization: CharacterCustomization;
@@ -50,19 +73,22 @@ export class ZavotageMenuUI {
   private previewContainer!: HTMLDivElement;
   private onMenuVisibility?: (isOpen: boolean, previewContainer: HTMLElement, playerId: string) => void;
   private onPreviewBackgroundChange?: (playerId: string, color: string) => void;
+  private onCaptureOutfitPreview?: (appearance: CharacterAppearance) => string;
 
   constructor(
     customization: CharacterCustomization,
     studio: ZavotageStudioEngine,
     onServerChanged?: (serverId: string) => void,
     onMenuVisibility?: (isOpen: boolean, previewContainer: HTMLElement, playerId: string) => void,
-    onPreviewBackgroundChange?: (playerId: string, color: string) => void
+    onPreviewBackgroundChange?: (playerId: string, color: string) => void,
+    onCaptureOutfitPreview?: (appearance: CharacterAppearance) => string
   ) {
     this.customization = customization;
     this.studio = studio;
     this.onServerChanged = onServerChanged;
     this.onMenuVisibility = onMenuVisibility;
     this.onPreviewBackgroundChange = onPreviewBackgroundChange;
+    this.onCaptureOutfitPreview = onCaptureOutfitPreview;
 
     this.stats = {
       username: 'AV',
@@ -76,20 +102,24 @@ export class ZavotageMenuUI {
       job: 'DESEMPLEADO',
     };
     this.previewBackgroundColor = this.loadPreviewBackgroundColor();
+    this.outfits = this.loadSavedOutfits();
 
     this.root = document.createElement('div');
     this.root.id = 'zavotage-ui-root';
     this.injectStyles();
     this.buildLayout();
+    this.buildAuthOverlay();
     this.buildCornerStudioButton();
     this.buildStudioModal();
 
     document.body.appendChild(this.root);
     document.body.appendChild(this.studioCornerBtn);
     document.body.appendChild(this.studioModal);
+    document.body.appendChild(this.authOverlay);
     this.onMenuVisibility?.(true, this.previewContainer, this.stats.handle);
 
     window.addEventListener('keydown', (e) => {
+      if (this.authOverlay.style.display !== 'none') return;
       if (e.code === 'Escape' || e.code === 'Tab') {
         e.preventDefault();
         if (this.isStudioOpen) {
@@ -99,6 +129,7 @@ export class ZavotageMenuUI {
         }
       }
     });
+    this.restoreAuthSession();
   }
 
   public open(): void {
@@ -134,6 +165,75 @@ export class ZavotageMenuUI {
 
   private previewBackgroundKey(): string {
     return `zavotage_preview_background_${encodeURIComponent(this.stats.handle)}`;
+  }
+
+  private outfitsStorageKey(): string {
+    return `zavotage_outfits_${encodeURIComponent(this.stats.handle)}`;
+  }
+
+  private loadSavedOutfits(): SavedOutfit[] {
+    try {
+      const saved = localStorage.getItem(this.outfitsStorageKey());
+      if (!saved) return [];
+      const parsed: unknown = JSON.parse(saved);
+      if (!Array.isArray(parsed)) return [];
+      return parsed.flatMap((entry): SavedOutfit[] => {
+        if (typeof entry !== 'object' || entry === null) return [];
+        const outfit = entry as Record<string, unknown>;
+        if (
+          typeof outfit.id !== 'string' ||
+          typeof outfit.name !== 'string' ||
+          typeof outfit.savedAt !== 'number'
+        ) return [];
+
+        const clothing = typeof outfit.clothing === 'object' && outfit.clothing !== null
+          ? outfit.clothing as Record<string, unknown>
+          : outfit;
+        if (
+          typeof clothing.shirtColor !== 'string' ||
+          !/^#[0-9a-f]{6}$/i.test(clothing.shirtColor) ||
+          typeof clothing.pantsColor !== 'string' ||
+          !/^#[0-9a-f]{6}$/i.test(clothing.pantsColor)
+        ) return [];
+
+        const previewImage = typeof outfit.previewImage === 'string' &&
+          /^data:image\/(?:webp|png);base64,/.test(outfit.previewImage)
+          ? outfit.previewImage
+          : undefined;
+        const equippedItems = Array.isArray(outfit.equippedItems)
+          ? outfit.equippedItems.filter((item): item is { slot: string; itemId: string } =>
+            typeof item === 'object' && item !== null &&
+            'slot' in item && typeof item.slot === 'string' &&
+            'itemId' in item && typeof item.itemId === 'string'
+          )
+          : [];
+
+        return [{
+          id: outfit.id,
+          name: outfit.name,
+          clothing: {
+            shirtColor: clothing.shirtColor,
+            pantsColor: clothing.pantsColor,
+          },
+          equippedItems,
+          previewImage,
+          previewVersion: typeof outfit.previewVersion === 'number' ? outfit.previewVersion : undefined,
+          savedAt: outfit.savedAt,
+        }];
+      });
+    } catch (error) {
+      console.warn('No se pudieron cargar los outfits guardados.', error);
+      return [];
+    }
+  }
+
+  private persistOutfits(): void {
+    try {
+      localStorage.setItem(this.outfitsStorageKey(), JSON.stringify(this.outfits));
+    } catch (error) {
+      console.error('No se pudieron guardar los outfits.', error);
+      throw new Error('No se pudieron guardar los outfits en este navegador.');
+    }
   }
 
   private injectStyles(): void {
@@ -437,6 +537,67 @@ export class ZavotageMenuUI {
         display: flex;
       }
 
+      .zv-wardrobe-section {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+        padding: 14px;
+        border: 1px solid rgba(255, 255, 255, 0.1);
+        border-radius: 12px;
+        background: rgba(255, 255, 255, 0.025);
+      }
+
+      .zv-wardrobe-heading {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+      }
+
+      .zv-outfits-toolbar {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .zv-outfits-toolbar .zv-input {
+        flex: 1;
+        min-width: 0;
+      }
+
+      .zv-outfit-grid {
+        display: grid;
+        grid-template-columns: repeat(auto-fill, minmax(190px, 1fr));
+        align-items: start;
+        gap: 12px;
+      }
+
+      .zv-outfit-card {
+        display: flex;
+        flex-direction: column;
+        gap: 9px;
+        min-width: 0;
+        padding: 10px;
+        border: 1px solid rgba(255, 255, 255, 0.09);
+        border-radius: 12px;
+        background: rgba(0, 0, 0, 0.2);
+      }
+
+      .zv-outfit-thumbnail {
+        display: block;
+        width: 100%;
+        aspect-ratio: 7 / 9;
+        object-fit: contain;
+        border: 1px solid rgba(212, 175, 55, 0.28);
+        border-radius: 8px;
+        background: radial-gradient(ellipse at 50% 35%, #343434, #111);
+      }
+
+      @media(max-width:700px) {
+        .zv-outfits-toolbar { flex-wrap: wrap; }
+        .zv-outfit-grid { grid-template-columns: repeat(auto-fill, minmax(145px, 1fr)); }
+      }
+
       .zv-control-row {
         display: flex;
         align-items: center;
@@ -732,8 +893,831 @@ export class ZavotageMenuUI {
         color: #9ca3af;
         letter-spacing: 1px;
       }
+
+      .z-auth-screen {
+        position: fixed;
+        inset: 0;
+        z-index: 200;
+        display: flex;
+        flex-direction: column;
+        min-height: 100vh;
+        padding: clamp(20px, 4vw, 56px) clamp(20px, 6vw, 88px) 24px;
+        overflow-x: hidden;
+        overflow-y: auto;
+        color: #f8f6f0;
+        font-family: var(--zav-font);
+        background: #10110f;
+        isolation: isolate;
+      }
+
+      .z-auth-screen::before,
+      .z-auth-screen::after {
+        position: absolute;
+        z-index: -1;
+        content: "";
+        inset: 0;
+        pointer-events: none;
+      }
+
+      .z-auth-screen::before {
+        background:
+          linear-gradient(90deg, rgba(8, 10, 11, .83) 0%, rgba(8, 10, 11, .56) 47%, rgba(8, 10, 11, .72) 100%),
+          linear-gradient(0deg, rgba(7, 9, 10, .75), transparent 35%, rgba(7, 9, 10, .2)),
+          url('/Fondo_Zavotage.jpg') center 53% / cover no-repeat;
+        transform: scale(1.025);
+        animation: z-auth-landscape 24s ease-in-out infinite alternate;
+      }
+
+      .z-auth-screen::after {
+        background: radial-gradient(ellipse at 75% 45%, transparent 0, rgba(3, 5, 6, .18) 58%, rgba(3, 5, 6, .48) 100%);
+      }
+
+      .z-auth-topbar,
+      .z-auth-footer {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 18px;
+      }
+
+      .z-auth-brand {
+        display: inline-flex;
+        align-items: center;
+        gap: 12px;
+        color: #fff;
+        text-decoration: none;
+      }
+
+      .z-auth-brand-mark {
+        display: grid;
+        width: 42px;
+        height: 42px;
+        place-items: center;
+        border: 1px solid rgba(227, 194, 117, .72);
+        border-radius: 13px;
+        background: linear-gradient(145deg, rgba(255,255,255,.16), rgba(255,255,255,.035));
+        color: #e8c77d;
+        font-family: var(--zav-font-display);
+        font-size: 24px;
+        box-shadow: inset 0 1px rgba(255,255,255,.16), 0 8px 32px rgba(0,0,0,.2);
+      }
+
+      .z-auth-brand-name {
+        display: block;
+        font-size: 13px;
+        font-weight: 800;
+        letter-spacing: 3px;
+      }
+
+      .z-auth-brand-caption {
+        display: block;
+        margin-top: 4px;
+        color: rgba(242, 238, 227, .64);
+        font-size: 9px;
+        letter-spacing: 1.65px;
+      }
+
+      .z-auth-guest {
+        padding: 10px 15px;
+        border: 1px solid rgba(255,255,255,.26);
+        border-radius: 999px;
+        background: rgba(10,12,12,.2);
+        color: rgba(255,255,255,.88);
+        font: inherit;
+        font-size: 11px;
+        letter-spacing: .3px;
+        cursor: pointer;
+        backdrop-filter: blur(12px);
+        transition: border-color .2s, background .2s, transform .2s;
+      }
+
+      .z-auth-guest:hover {
+        transform: translateY(-1px);
+        border-color: rgba(232,199,125,.8);
+        background: rgba(10,12,12,.48);
+      }
+
+      .z-auth-layout {
+        display: grid;
+        grid-template-columns: minmax(0, 1fr) minmax(360px, 450px);
+        align-items: center;
+        gap: clamp(40px, 9vw, 150px);
+        width: min(1120px, 100%);
+        margin: auto;
+        padding: 45px 0;
+      }
+
+      .z-auth-intro {
+        max-width: 555px;
+        animation: z-auth-rise .8s cubic-bezier(.2,.8,.2,1) both;
+      }
+
+      .z-auth-eyebrow,
+      .z-auth-card-eyebrow {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        color: #e8c77d;
+        font-size: 9px;
+        font-weight: 700;
+        letter-spacing: 2.4px;
+        text-transform: uppercase;
+      }
+
+      .z-auth-eyebrow::before {
+        width: 22px;
+        height: 1px;
+        background: #e8c77d;
+        content: "";
+      }
+
+      .z-auth-intro h1 {
+        margin: 22px 0 18px;
+        color: #fff;
+        font-family: var(--zav-font-display);
+        font-size: clamp(44px, 5.3vw, 72px);
+        font-weight: 500;
+        letter-spacing: -2.7px;
+        line-height: .99;
+        text-wrap: balance;
+      }
+
+      .z-auth-intro h1 span {
+        color: #e8c77d;
+        font-style: italic;
+        font-weight: 400;
+      }
+
+      .z-auth-description {
+        max-width: 430px;
+        margin: 0;
+        color: rgba(244, 242, 235, .72);
+        font-size: 14px;
+        line-height: 1.8;
+      }
+
+      .z-auth-world-note {
+        display: flex;
+        align-items: center;
+        gap: 10px;
+        margin-top: 35px;
+        color: rgba(255,255,255,.74);
+        font-size: 10px;
+        letter-spacing: .8px;
+      }
+
+      .z-auth-world-dot {
+        width: 7px;
+        height: 7px;
+        border-radius: 50%;
+        background: #b6d59c;
+        box-shadow: 0 0 12px rgba(182,213,156,.72);
+      }
+
+      .z-auth-card {
+        width: 100%;
+        padding: clamp(24px, 3.2vw, 38px);
+        border: 1px solid rgba(255,255,255,.19);
+        border-radius: 20px;
+        background: linear-gradient(145deg, rgba(23,25,24,.84), rgba(13,15,15,.78));
+        box-shadow: 0 28px 90px rgba(0,0,0,.43), inset 0 1px rgba(255,255,255,.08);
+        backdrop-filter: blur(24px);
+        animation: z-auth-rise .8s .12s cubic-bezier(.2,.8,.2,1) both;
+      }
+
+      .z-auth-card-head {
+        margin-bottom: 25px;
+      }
+
+      .z-auth-card-eyebrow {
+        color: rgba(232,199,125,.9);
+        font-size: 8px;
+        letter-spacing: 2px;
+      }
+
+      .z-auth-card h2 {
+        margin: 11px 0 7px;
+        color: #fff;
+        font-family: var(--zav-font-display);
+        font-size: 29px;
+        font-weight: 500;
+        letter-spacing: -.5px;
+      }
+
+      .z-auth-card-head p {
+        margin: 0;
+        color: rgba(244,242,235,.61);
+        font-size: 11px;
+      }
+
+      .z-auth-mode-tabs {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 4px;
+        padding: 4px;
+        margin-bottom: 18px;
+        border: 1px solid rgba(255,255,255,.1);
+        border-radius: 10px;
+        background: rgba(0,0,0,.2);
+      }
+
+      .z-auth-mode {
+        min-height: 37px;
+        border: 0;
+        border-radius: 7px;
+        background: transparent;
+        color: rgba(255,255,255,.59);
+        font: inherit;
+        font-size: 11px;
+        cursor: pointer;
+        transition: color .2s, background .2s, box-shadow .2s;
+      }
+
+      .z-auth-mode.active {
+        background: rgba(255,255,255,.1);
+        box-shadow: 0 1px 5px rgba(0,0,0,.18);
+        color: #fff;
+      }
+
+      .z-auth-providers {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 9px;
+      }
+
+      .z-auth-provider {
+        display: flex;
+        min-height: 43px;
+        align-items: center;
+        justify-content: center;
+        gap: 9px;
+        border: 1px solid rgba(255,255,255,.16);
+        border-radius: 9px;
+        background: rgba(255,255,255,.055);
+        color: #f6f5f1;
+        font: inherit;
+        font-size: 11px;
+        cursor: pointer;
+        transition: transform .18s, border-color .18s, background .18s;
+      }
+
+      .z-auth-provider:hover {
+        transform: translateY(-1px);
+        border-color: rgba(232,199,125,.55);
+        background: rgba(255,255,255,.095);
+      }
+
+      .z-auth-provider svg {
+        width: 16px;
+        height: 16px;
+        flex: 0 0 auto;
+      }
+
+      .z-auth-divider {
+        display: flex;
+        align-items: center;
+        gap: 12px;
+        margin: 19px 0;
+        color: rgba(255,255,255,.38);
+        font-size: 9px;
+        letter-spacing: .4px;
+      }
+
+      .z-auth-divider::before,
+      .z-auth-divider::after {
+        height: 1px;
+        flex: 1;
+        background: rgba(255,255,255,.12);
+        content: "";
+      }
+
+      .z-auth-form {
+        display: grid;
+        gap: 13px;
+      }
+
+      .z-auth-field {
+        display: grid;
+        gap: 7px;
+        color: rgba(249,247,241,.84);
+        font-size: 10px;
+        font-weight: 600;
+        letter-spacing: .2px;
+      }
+
+      .z-auth-field-note {
+        color: rgba(255,255,255,.48);
+        font-size: 9px;
+        font-weight: 400;
+        line-height: 1.5;
+      }
+
+      .z-auth-public-note {
+        padding: 10px 12px;
+        border: 1px solid rgba(232,199,125,.2);
+        border-radius: 8px;
+        background: rgba(232,199,125,.05);
+        color: rgba(255,255,255,.66);
+        font-size: 9px;
+        font-weight: 400;
+        line-height: 1.6;
+      }
+
+      .z-auth-field input {
+        width: 100%;
+        height: 44px;
+        box-sizing: border-box;
+        padding: 0 13px;
+        border: 1px solid rgba(255,255,255,.15);
+        border-radius: 8px;
+        outline: none;
+        background: rgba(0,0,0,.2);
+        color: #fff;
+        font: inherit;
+        font-size: 12px;
+        transition: border-color .2s, box-shadow .2s;
+      }
+
+      .z-auth-field input::placeholder {
+        color: rgba(255,255,255,.35);
+      }
+
+      .z-auth-field input:focus {
+        border-color: rgba(232,199,125,.72);
+        box-shadow: 0 0 0 3px rgba(232,199,125,.1);
+      }
+
+      .z-auth-submit {
+        display: flex;
+        min-height: 46px;
+        align-items: center;
+        justify-content: center;
+        gap: 9px;
+        margin-top: 4px;
+        border: 1px solid rgba(246,220,159,.8);
+        border-radius: 9px;
+        background: linear-gradient(110deg, #d6b66f, #f0d99f);
+        color: #171611;
+        font: inherit;
+        font-size: 11px;
+        font-weight: 800;
+        letter-spacing: .5px;
+        cursor: pointer;
+        transition: filter .2s, transform .2s, box-shadow .2s;
+      }
+
+      .z-auth-submit:hover {
+        transform: translateY(-1px);
+        filter: brightness(1.07);
+        box-shadow: 0 8px 24px rgba(207,174,99,.2);
+      }
+
+      .z-auth-feedback {
+        min-height: 15px;
+        margin: 0;
+        color: #e8c77d;
+        font-size: 10px;
+        line-height: 1.5;
+      }
+
+      .z-auth-legal {
+        margin: 16px 0 0;
+        color: rgba(255,255,255,.43);
+        font-size: 9px;
+        line-height: 1.7;
+        text-align: center;
+      }
+
+      .z-auth-legal a {
+        color: rgba(239,216,163,.85);
+        text-decoration: none;
+      }
+
+      .z-auth-footer {
+        color: rgba(255,255,255,.46);
+        font-size: 9px;
+        letter-spacing: 1px;
+      }
+
+      .z-auth-footer-mark {
+        display: flex;
+        align-items: center;
+        gap: 8px;
+      }
+
+      .z-auth-footer-mark::before {
+        width: 18px;
+        height: 1px;
+        background: rgba(232,199,125,.72);
+        content: "";
+      }
+
+      @keyframes z-auth-rise {
+        from { opacity: 0; transform: translateY(14px); }
+        to { opacity: 1; transform: translateY(0); }
+      }
+
+      @keyframes z-auth-landscape {
+        from { transform: scale(1.025) translate3d(0, 0, 0); }
+        to { transform: scale(1.08) translate3d(-.5%, -.4%, 0); }
+      }
+
+      @media(max-width: 780px) {
+        .z-auth-screen { padding: 20px 22px; }
+        .z-auth-screen::before { animation: none; transform: none; }
+        .z-auth-layout {
+          grid-template-columns: 1fr;
+          justify-items: center;
+          gap: 30px;
+          padding: 36px 0;
+        }
+        .z-auth-intro { width: min(100%, 450px); text-align: center; }
+        .z-auth-eyebrow { justify-content: center; }
+        .z-auth-intro h1 { margin: 15px 0 12px; font-size: clamp(40px, 10vw, 62px); }
+        .z-auth-description { margin: 0 auto; font-size: 12px; }
+        .z-auth-world-note { justify-content: center; margin-top: 16px; }
+        .z-auth-card { width: min(100%, 450px); box-sizing: border-box; }
+        .z-auth-footer { padding-top: 8px; }
+      }
+
+      @media(max-width: 440px) {
+        .z-auth-screen { padding: 17px 15px; }
+        .z-auth-brand-mark { width: 36px; height: 36px; }
+        .z-auth-brand-name { font-size: 11px; }
+        .z-auth-brand-caption { font-size: 8px; letter-spacing: 1.15px; }
+        .z-auth-guest { padding: 9px 10px; font-size: 10px; }
+        .z-auth-layout { gap: 22px; padding: 27px 0; }
+        .z-auth-intro h1 { font-size: 43px; }
+        .z-auth-card { padding: 23px 19px; }
+        .z-auth-footer { font-size: 8px; }
+      }
+
+      @media(prefers-reduced-motion: reduce) {
+        .z-auth-screen::before,
+        .z-auth-intro,
+        .z-auth-card { animation: none; }
+        .z-auth-guest,
+        .z-auth-provider,
+        .z-auth-submit { transition: none; }
+      }
     `;
     document.head.appendChild(style);
+  }
+
+  private buildAuthOverlay(): void {
+    this.authOverlay = document.createElement('div');
+    this.authOverlay.className = 'z-auth-screen';
+    this.authOverlay.setAttribute('role', 'dialog');
+    this.authOverlay.setAttribute('aria-modal', 'true');
+    this.authOverlay.setAttribute('aria-label', 'Inicio de sesión de Zavotage');
+    this.renderAuthOverlay();
+  }
+
+  private renderAuthOverlay(): void {
+    const isRegister = this.authMode === 'register';
+    this.authOverlay.innerHTML = `
+      <header class="z-auth-topbar">
+        <div class="z-auth-brand" aria-label="Zavotage">
+          <span class="z-auth-brand-mark" aria-hidden="true">Z</span>
+          <span>
+            <span class="z-auth-brand-name">ZAVOTAGE</span>
+            <span class="z-auth-brand-caption">TU MUNDO, A TU MANERA</span>
+          </span>
+        </div>
+        <button type="button" class="z-auth-guest" data-auth-guest>Explorar como invitado <span aria-hidden="true">↗</span></button>
+      </header>
+
+      <div class="z-auth-layout">
+        <section class="z-auth-intro" aria-label="Bienvenido a Zavotage">
+          <div class="z-auth-eyebrow">UN UNIVERSO POR DESCUBRIR</div>
+          <h1>Un mundo.<br /><span>Tu historia.</span></h1>
+          <p class="z-auth-description">Explora nuevos espacios, crea tu estilo y encuentra tu lugar en un universo hecho para compartir.</p>
+          <div class="z-auth-world-note"><span class="z-auth-world-dot"></span> El Lobby Central te está esperando</div>
+        </section>
+
+        <section class="z-auth-card" aria-labelledby="z-auth-title">
+          <div class="z-auth-card-head">
+            <div class="z-auth-card-eyebrow">ZAVOTAGE · ACCESO DE MIEMBROS</div>
+            <h2 id="z-auth-title">${isRegister ? 'Crea tu cuenta' : 'Qué gusto verte'}</h2>
+            <p>${isRegister ? 'Empieza tu próxima aventura en Zavotage.' : 'Entra a tu mundo y continúa donde lo dejaste.'}</p>
+          </div>
+
+          <div class="z-auth-mode-tabs" role="tablist" aria-label="Tipo de acceso">
+            <button type="button" class="z-auth-mode ${!isRegister ? 'active' : ''}" data-auth-mode="login" role="tab" aria-selected="${!isRegister}">Iniciar sesión</button>
+            <button type="button" class="z-auth-mode ${isRegister ? 'active' : ''}" data-auth-mode="register" role="tab" aria-selected="${isRegister}">Crear cuenta</button>
+          </div>
+
+          <div class="z-auth-providers">
+            <button type="button" class="z-auth-provider" data-auth-provider="Google">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="#4285F4" d="M22.56 12.25c0-.78-.07-1.53-.2-2.25H12v4.26h5.92a5.06 5.06 0 0 1-2.2 3.32v2.77h3.57c2.08-1.92 3.27-4.75 3.27-8.1Z"/><path fill="#34A853" d="M12 23c2.97 0 5.46-.98 7.28-2.65l-3.57-2.77c-.98.66-2.23 1.06-3.71 1.06-2.86 0-5.29-1.93-6.16-4.53H2.15v2.84A11 11 0 0 0 12 23Z"/><path fill="#FBBC05" d="M5.84 14.11A6.6 6.6 0 0 1 5.5 12c0-.73.13-1.44.34-2.11V7.05H2.15A11 11 0 0 0 1 12c0 1.78.43 3.46 1.15 4.95l3.69-2.84Z"/><path fill="#EA4335" d="M12 5.36c1.62 0 3.06.56 4.21 1.64l3.15-3.15C17.45 2.09 14.97 1 12 1a11 11 0 0 0-9.85 6.05l3.69 2.84C6.71 7.29 9.14 5.36 12 5.36Z"/></svg>
+              Google
+            </button>
+            <button type="button" class="z-auth-provider" data-auth-provider="Apple ID">
+              <svg viewBox="0 0 24 24" aria-hidden="true"><path fill="currentColor" d="M16.37 12.62c.02 2.18 1.91 2.9 1.93 2.91-.02.05-.3 1.04-.99 2.06-.6.89-1.23 1.77-2.22 1.79-.97.02-1.28-.58-2.39-.58-1.11 0-1.45.56-2.37.6-.95.03-1.67-.96-2.27-1.85-1.24-1.79-2.19-5.06-.91-7.27a3.5 3.5 0 0 1 2.96-1.8c.92-.02 1.79.63 2.36.63.57 0 1.63-.78 2.75-.67.47.02 1.8.19 2.65 1.43-.07.04-1.58.92-1.56 2.75ZM14.56 6.9c.5-.6.83-1.44.74-2.27-.72.03-1.6.48-2.12 1.08-.47.54-.88 1.4-.77 2.22.81.06 1.64-.41 2.15-1.03Z"/></svg>
+              Apple ID
+            </button>
+          </div>
+
+          <div class="z-auth-divider">o continúa con tu correo</div>
+
+          <form class="z-auth-form" id="z-auth-email-form">
+            ${isRegister ? `
+              <label class="z-auth-field">
+                Nombre de usuario
+                <input name="username" type="text" autocomplete="username" placeholder="tu_nombre" minlength="3" maxlength="20" pattern="[A-Za-z0-9_]+" aria-describedby="z-auth-username-hint" required />
+                <span class="z-auth-field-note" id="z-auth-username-hint">3–20 caracteres: letras, números y guion bajo. Comprobaremos si está disponible y asignaremos tu ID único.</span>
+              </label>
+            ` : ''}
+            <label class="z-auth-field">
+              Correo electrónico
+              <input name="email" type="email" autocomplete="email" placeholder="tu@correo.com" required />
+            </label>
+            <label class="z-auth-field">
+              Contraseña
+              <input name="password" type="password" autocomplete="${isRegister ? 'new-password' : 'current-password'}" placeholder="${isRegister ? 'Crea una contraseña segura' : 'Ingresa tu contraseña'}" minlength="${isRegister ? '8' : '1'}" required />
+            </label>
+            ${isRegister ? `
+              <p class="z-auth-public-note">Tu ID, nombre de usuario y fecha de creación serán visibles en perfiles públicos. Tu correo permanece privado.</p>
+            ` : ''}
+            <button type="submit" class="z-auth-submit">${isRegister ? 'Crear cuenta' : 'Iniciar sesión'} <span aria-hidden="true">→</span></button>
+            <p class="z-auth-feedback" role="status" aria-live="polite"></p>
+          </form>
+
+          <p class="z-auth-legal">Al continuar, aceptas nuestros <a href="#" data-auth-legal="Términos de servicio">Términos de servicio</a> y <a href="#" data-auth-legal="Política de privacidad">Política de privacidad</a>.</p>
+        </section>
+      </div>
+
+      <footer class="z-auth-footer">
+        <span class="z-auth-footer-mark">UN UNIVERSO EN CONSTANTE EXPANSIÓN</span>
+        <span>© 2026 ZAVOTAGE</span>
+      </footer>
+    `;
+
+    this.authOverlay.querySelectorAll<HTMLButtonElement>('[data-auth-mode]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const mode = button.dataset.authMode;
+        if (mode === 'login' || mode === 'register') {
+          this.authMode = mode;
+          this.renderAuthOverlay();
+        }
+      });
+    });
+
+    this.authOverlay.querySelector<HTMLButtonElement>('[data-auth-guest]')?.addEventListener('click', () => {
+      this.authOverlay.style.display = 'none';
+    });
+
+    this.authOverlay.querySelectorAll<HTMLButtonElement>('[data-auth-provider]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const provider = button.dataset.authProvider;
+        if (provider === 'Google' || provider === 'Apple ID') void this.handleAuthProvider(provider);
+      });
+    });
+
+    this.authOverlay.querySelectorAll<HTMLAnchorElement>('[data-auth-legal]').forEach((link) => {
+      link.addEventListener('click', (event) => {
+        event.preventDefault();
+        this.setAuthFeedback(`${link.dataset.authLegal}: contenido pendiente de publicar.`);
+      });
+    });
+
+    this.authOverlay.querySelector<HTMLFormElement>('#z-auth-email-form')?.addEventListener('submit', (event) => {
+      void this.handleEmailAuth(event);
+    });
+  }
+
+  private async handleEmailAuth(event: SubmitEvent): Promise<void> {
+    event.preventDefault();
+    const form = event.currentTarget;
+    if (!(form instanceof HTMLFormElement) || !form.reportValidity()) return;
+    if (!isFirebaseConfigured) {
+      this.setAuthFeedback('Firebase todavía no está configurado. Consulta BACKEND_SETUP.md.');
+      return;
+    }
+
+    const formData = new FormData(form);
+    const email = String(formData.get('email') ?? '').trim();
+    const password = String(formData.get('password') ?? '');
+    let isBusy = false;
+
+    try {
+      const [{ firebaseAuth }, auth] = await Promise.all([
+        import('../services/firebase'),
+        import('firebase/auth'),
+      ]);
+      if (!firebaseAuth) throw new Error('No se pudo inicializar Firebase Authentication.');
+
+      this.setAuthBusy(true);
+      isBusy = true;
+      if (this.authMode === 'register') {
+        const username = String(formData.get('username') ?? '').trim();
+
+        const signedInUser = firebaseAuth.currentUser;
+        const alreadySignedInWithEmail = signedInUser?.email?.toLowerCase() === email.toLowerCase();
+        const createdNewUser = !alreadySignedInWithEmail;
+        const user = createdNewUser
+          ? (await auth.createUserWithEmailAndPassword(firebaseAuth, email, password)).user
+          : signedInUser;
+        if (!user) throw new Error('No se pudo inicializar Firebase Authentication.');
+        await this.completeFirebaseRegistration(user, username, createdNewUser);
+      } else {
+        const signedInUser = firebaseAuth.currentUser;
+        const user = signedInUser?.email === email
+          ? signedInUser
+          : (await auth.signInWithEmailAndPassword(firebaseAuth, email, password)).user;
+        await this.openFirebaseProfile(user);
+      }
+    } catch (error) {
+      console.error('No se pudo completar la autenticación de Zavotage.', error);
+      this.setAuthFeedback(this.authErrorMessage(error));
+    } finally {
+      if (isBusy) this.setAuthBusy(false);
+    }
+  }
+
+  private async handleAuthProvider(providerName: 'Google' | 'Apple ID'): Promise<void> {
+    if (!isFirebaseConfigured) {
+      this.setAuthFeedback('Firebase todavía no está configurado. Consulta BACKEND_SETUP.md.');
+      return;
+    }
+
+    let isBusy = false;
+    try {
+      const [{ firebaseAuth }, auth] = await Promise.all([
+        import('../services/firebase'),
+        import('firebase/auth'),
+      ]);
+      if (!firebaseAuth) throw new Error('No se pudo inicializar Firebase Authentication.');
+
+      let username = '';
+      if (this.authMode === 'register') {
+        const usernameInput = this.authOverlay.querySelector<HTMLInputElement>('input[name="username"]');
+        if (!usernameInput?.reportValidity()) return;
+        username = usernameInput.value.trim();
+      }
+
+      this.setAuthBusy(true);
+      isBusy = true;
+      const provider = providerName === 'Google'
+        ? new auth.GoogleAuthProvider()
+        : new auth.OAuthProvider('apple.com');
+      const credential = await auth.signInWithPopup(firebaseAuth, provider);
+      if (this.authMode === 'register') {
+        const isNewUser = auth.getAdditionalUserInfo(credential)?.isNewUser ?? false;
+        if (isNewUser) {
+          await this.completeFirebaseRegistration(credential.user, username, true);
+        } else {
+          const [{ firebaseDb }, firestore] = await Promise.all([
+            import('../services/firebase'),
+            import('firebase/firestore'),
+          ]);
+          if (!firebaseDb) throw new Error('Cloud Firestore no está configurado.');
+          const profile = await firestore.getDoc(firestore.doc(firebaseDb, 'privateProfiles', credential.user.uid));
+          if (profile.exists()) {
+            await this.openFirebaseProfile(credential.user);
+          } else {
+            await this.completeFirebaseRegistration(credential.user, username, false);
+          }
+        }
+      } else {
+        await this.openFirebaseProfile(credential.user);
+      }
+    } catch (error) {
+      console.error(`No se pudo iniciar sesión con ${providerName}.`, error);
+      this.setAuthFeedback(this.authErrorMessage(error));
+    } finally {
+      if (isBusy) this.setAuthBusy(false);
+    }
+  }
+
+  private async completeFirebaseRegistration(user: User, username: string, deleteOnUsernameConflict: boolean): Promise<void> {
+    const [{ firebaseAuth }, registration, auth] = await Promise.all([
+      import('../services/firebase'),
+      import('../services/firestoreRegistration'),
+      import('firebase/auth'),
+    ]);
+    if (!firebaseAuth || firebaseAuth.currentUser?.uid !== user.uid) {
+      throw new Error('La sesión de Firebase no está disponible.');
+    }
+    try {
+      const profile = await registration.createFirestoreUserProfile(user, user.email ?? '', username);
+      this.activateAuthenticatedUser(profile.username, profile.uid);
+    } catch (error) {
+      if (deleteOnUsernameConflict && error instanceof registration.UsernameAlreadyTakenError) {
+        try {
+          await auth.deleteUser(user);
+        } catch (cleanupError) {
+          console.error('No se pudo eliminar la cuenta nueva después del conflicto de nombre.', cleanupError);
+          throw new Error('Ese nombre ya está en uso. No se pudo eliminar la cuenta nueva; inicia sesión para recuperarla.');
+        }
+      }
+      throw error;
+    }
+  }
+
+  private async openFirebaseProfile(user: User): Promise<void> {
+    const [{ firebaseAuth, firebaseDb }, firestore] = await Promise.all([
+      import('../services/firebase'),
+      import('firebase/firestore'),
+    ]);
+    if (!firebaseDb || firebaseAuth?.currentUser?.uid !== user.uid) {
+      throw new Error('La sesión de Firebase no está disponible.');
+    }
+    const profileSnapshot = await firestore.getDoc(firestore.doc(firebaseDb, 'privateProfiles', user.uid));
+    const username = profileSnapshot.data()?.username;
+    if (typeof username !== 'string' || !username) {
+      this.authMode = 'register';
+      this.renderAuthOverlay();
+      this.setAuthFeedback('Tu acceso está listo. Elige un nombre de usuario para completar tu perfil.');
+      return;
+    }
+    this.activateAuthenticatedUser(username, user.uid);
+  }
+
+  private activateAuthenticatedUser(username: string, userId: string): void {
+    this.stats.username = username;
+    this.stats.handle = `@${username}`;
+    this.currentUserId = userId;
+    this.miPerfilPlayer = {
+      ...this.miPerfilPlayer,
+      name: username,
+      handle: this.stats.handle,
+    };
+    this.authOverlay.style.display = 'none';
+    this.buildLayout();
+    this.onMenuVisibility?.(true, this.previewContainer, this.stats.handle);
+  }
+
+  private async signOutFromProfile(): Promise<void> {
+    const [{ firebaseAuth: auth }, { signOut }] = await Promise.all([
+      import('../services/firebase'),
+      import('firebase/auth'),
+    ]);
+    if (!auth) throw new Error('Firebase Authentication no está configurado.');
+
+    const signedOutHandle = this.stats.handle;
+    await signOut(auth);
+    this.onMenuVisibility?.(false, this.previewContainer, signedOutHandle);
+
+    this.currentUserId = '';
+    this.stats.username = 'AV';
+    this.stats.handle = '@AV';
+    this.miPerfilPlayer = { ...DEMO_MIPERFIL_PLAYER };
+    this.miPerfilPosts = DEMO_MIPERFIL_POSTS.map((post) => ({ ...post }));
+    this.miPerfilTab = 'FEED';
+    this.activeTab = 'MI PERFIL';
+    this.authMode = 'login';
+    this.renderAuthOverlay();
+    this.authOverlay.style.display = 'flex';
+    this.buildLayout();
+  }
+
+  private authErrorMessage(error: unknown): string {
+    if (typeof error === 'object' && error !== null && 'code' in error && typeof error.code === 'string') {
+      const messages: Record<string, string> = {
+        'auth/email-already-in-use': 'Ese correo ya tiene una cuenta. Inicia sesión o usa otro correo.',
+        'auth/invalid-credential': 'No se pudo validar el correo y la contraseña.',
+        'auth/invalid-email': 'Revisa el formato del correo electrónico.',
+        'auth/network-request-failed': 'No hubo conexión con Firebase. Revisa tu conexión e inténtalo otra vez.',
+        'auth/popup-blocked': 'El navegador bloqueó la ventana de acceso. Permite ventanas emergentes para continuar.',
+        'auth/popup-closed-by-user': 'Se cerró la ventana de autenticación antes de terminar.',
+        'auth/weak-password': 'La contraseña debe tener al menos 8 caracteres.',
+        'permission-denied': 'Firestore rechazó la operación. Verifica las reglas desplegadas y la configuración de App Check.',
+        'unavailable': 'Firestore no está disponible. Revisa tu conexión e inténtalo otra vez.',
+      };
+      return messages[error.code] ?? 'No se pudo completar el acceso. Intenta de nuevo.';
+    }
+    return error instanceof Error ? error.message : 'No se pudo completar el acceso. Intenta de nuevo.';
+  }
+
+  private restoreAuthSession(): void {
+    if (!isFirebaseConfigured) return;
+    void import('../services/firebase').then(async ({ firebaseAuth }) => {
+      if (!firebaseAuth) return;
+      await firebaseAuth.authStateReady();
+      const user = firebaseAuth.currentUser;
+      if (user && this.authOverlay.style.display !== 'none') await this.openFirebaseProfile(user);
+    }).catch((error: unknown) => {
+      console.error('No se pudo restaurar la sesión de Zavotage.', error);
+      if (this.authOverlay.style.display !== 'none') this.setAuthFeedback(this.authErrorMessage(error));
+    });
+  }
+
+  private setAuthBusy(isBusy: boolean): void {
+    this.authOverlay.querySelectorAll<HTMLButtonElement>('button').forEach((button) => {
+      button.disabled = isBusy;
+    });
+    const submitButton = this.authOverlay.querySelector<HTMLButtonElement>('.z-auth-submit');
+    if (submitButton) {
+      submitButton.innerHTML = isBusy
+        ? 'Procesando...'
+        : `${this.authMode === 'register' ? 'Crear cuenta' : 'Iniciar sesión'} <span aria-hidden="true">→</span>`;
+    }
+  }
+
+  private setAuthFeedback(message: string): void {
+    const feedback = this.authOverlay.querySelector<HTMLElement>('.z-auth-feedback');
+    if (feedback) feedback.textContent = message;
   }
 
   private buildLayout(): void {
@@ -763,6 +1747,7 @@ export class ZavotageMenuUI {
           <div>
             <div style="font-size:12px;font-weight:700;">${this.stats.username}</div>
             <div style="font-size:10px;color:#9ca3af;">${this.stats.handle}</div>
+            ${this.currentUserId ? `<div style="font-size:8px;color:#8f8c82;letter-spacing:.4px;">ID ${this.currentUserId}</div>` : ''}
           </div>
           <span class="zv-level-tag">NIVEL ${this.stats.level}</span>
         </div>
@@ -776,7 +1761,7 @@ export class ZavotageMenuUI {
     sidebar.className = 'zv-sidebar';
     sidebar.innerHTML = `<div class="zv-sidebar-title">MENÚ PRINCIPAL</div>`;
 
-    const tabs = ['SERVIDORES', 'MI PERFIL', 'TIENDA', 'CREWS', 'RECOMPENSAS', 'PASES'];
+    const tabs = ['MI PERFIL', 'TIENDA', 'CREWS', 'RECOMPENSAS', 'PASES', 'SERVIDORES'];
     tabs.forEach((tab) => {
       const btn = document.createElement('button');
       btn.className = `zv-nav-btn ${tab === this.activeTab ? 'active' : ''}`;
@@ -789,8 +1774,8 @@ export class ZavotageMenuUI {
           this.openPasesOverlay();
           return;
         }
-        this.activeTab = tab;
         this.setPlayerActionActive('');
+        this.activeTab = tab;
         sidebar.querySelectorAll('.zv-nav-btn').forEach((el) => el.classList.remove('active'));
         btn.classList.add('active');
         this.renderCenterContent();
@@ -822,7 +1807,9 @@ export class ZavotageMenuUI {
           <button type="button" class="zv-player-action" data-player-action="inventory" aria-label="Mi inventario" title="Mi inventario">
             <span class="zv-player-action-icon">🎒</span><span class="zv-player-action-label">Mi inventario</span>
           </button>
-          <button type="button" class="zv-player-action" data-player-action="reserved" aria-label="Espacio reservado para una función futura" title="Reservado" disabled></button>
+          <button type="button" class="zv-player-action" data-player-action="outfits" aria-label="Mis outfits" title="Mis outfits">
+            <span class="zv-player-action-icon">👗</span><span class="zv-player-action-label">Outfits</span>
+          </button>
           <button type="button" class="zv-player-action" data-player-action="skin" aria-label="Cambiar tono de piel" title="Tono de piel">
             <span class="zv-player-action-icon">🧑🏽</span><span class="zv-player-action-label">Tono de piel</span>
           </button>
@@ -835,17 +1822,31 @@ export class ZavotageMenuUI {
       </div>
     `;
     this.previewContainer = rightCol.querySelector('.zv-player-stage') as HTMLDivElement;
+    rightCol.querySelectorAll<HTMLButtonElement>('.zv-player-action:not(:disabled)').forEach((button) => {
+      button.addEventListener('pointerleave', (event) => {
+        button.classList.remove('active');
+        if (event.pointerType === 'mouse') button.blur();
+      });
+      button.addEventListener('blur', () => button.classList.remove('active'));
+    });
     rightCol.querySelector('[data-player-action="wardrobe"]')?.addEventListener('click', () => {
+      this.wardrobeReturnTab = this.activeTab === 'ARMARIO' ? this.wardrobeReturnTab : this.activeTab;
+      this.activeTab = 'ARMARIO';
       this.setPlayerActionActive('wardrobe');
-      this.activeTab = 'MI PERFIL';
-      this.miPerfilTab = 'VESTUARIO';
-      this.activateSidebarTab('MI PERFIL');
+      this.activateSidebarTab('');
       this.renderCenterContent();
     });
     rightCol.querySelector('[data-player-action="inventory"]')?.addEventListener('click', () => {
       this.inventoryReturnTab = this.activeTab === 'INVENTARIO' ? this.inventoryReturnTab : this.activeTab;
       this.activeTab = 'INVENTARIO';
       this.setPlayerActionActive('inventory');
+      this.activateSidebarTab('');
+      this.renderCenterContent();
+    });
+    rightCol.querySelector('[data-player-action="outfits"]')?.addEventListener('click', () => {
+      this.outfitsReturnTab = this.activeTab === 'OUTFITS' ? this.outfitsReturnTab : this.activeTab;
+      this.activeTab = 'OUTFITS';
+      this.setPlayerActionActive('outfits');
       this.activateSidebarTab('');
       this.renderCenterContent();
     });
@@ -944,6 +1945,16 @@ export class ZavotageMenuUI {
 
     if (this.activeTab === 'INVENTARIO') {
       this.renderInventoryTab();
+      return;
+    }
+
+    if (this.activeTab === 'ARMARIO') {
+      this.renderWardrobeTab();
+      return;
+    }
+
+    if (this.activeTab === 'OUTFITS') {
+      this.renderOutfitsTab();
       return;
     }
 
@@ -1110,6 +2121,261 @@ export class ZavotageMenuUI {
     });
   }
 
+  private renderWardrobeTab(): void {
+    const appearance = this.customization.getAppearance();
+    this.centerContainer.innerHTML = `
+      <header class="zv-wardrobe-heading">
+        <div>
+          <div style="font-size:16px;font-weight:800;letter-spacing:1.5px;">ARMARIO</div>
+          <div style="font-size:11px;color:#9ca3af;">Ajusta los colores de la ropa que lleva tu personaje.</div>
+        </div>
+        <button type="button" class="zv-btn-ghost" id="zv-wardrobe-back">VOLVER</button>
+      </header>
+
+      <section class="zv-wardrobe-section">
+        <div style="font-size:12px;font-weight:800;color:var(--zav-gold-light);">ROPA ACTUAL DEL JUGADOR</div>
+        <div class="zv-control-row">
+          <label for="zv-wardrobe-shirt">Color de torso / camisa</label>
+          <input type="color" id="zv-wardrobe-shirt" value="${appearance.shirtColor}" aria-label="Color de torso o camisa" />
+        </div>
+        <div class="zv-control-row">
+          <label for="zv-wardrobe-pants">Color de pantalón</label>
+          <input type="color" id="zv-wardrobe-pants" value="${appearance.pantsColor}" aria-label="Color de pantalón" />
+        </div>
+        <p style="font-size:11px;color:#9ca3af;">Las prendas y accesorios equipables se conectarán aquí cuando esté listo el sistema modular de ropa.</p>
+      </section>
+    `;
+
+    this.centerContainer.querySelector('#zv-wardrobe-back')?.addEventListener('click', () => {
+      this.activeTab = this.wardrobeReturnTab;
+      this.setPlayerActionActive('');
+      this.activateSidebarTab(this.activeTab);
+      this.renderCenterContent();
+    });
+
+    this.centerContainer.querySelector('#zv-wardrobe-shirt')?.addEventListener('input', (event) => {
+      this.customization.updateAppearance({
+        shirtColor: (event.currentTarget as HTMLInputElement).value,
+      });
+    });
+    this.centerContainer.querySelector('#zv-wardrobe-pants')?.addEventListener('input', (event) => {
+      this.customization.updateAppearance({
+        pantsColor: (event.currentTarget as HTMLInputElement).value,
+      });
+    });
+  }
+
+  private renderOutfitsTab(): void {
+    this.centerContainer.innerHTML = `
+      <header class="zv-wardrobe-heading">
+        <div>
+          <div style="font-size:16px;font-weight:800;letter-spacing:1.5px;">MIS OUTFITS</div>
+          <div style="font-size:11px;color:#9ca3af;">Guarda una imagen de tu personaje y vuelve a aplicar sus colores de ropa.</div>
+        </div>
+        <button type="button" class="zv-btn-ghost" id="zv-outfits-back">VOLVER</button>
+      </header>
+      <section class="zv-wardrobe-section">
+        <div class="zv-outfits-toolbar">
+          <input type="text" class="zv-input" id="zv-outfit-name" maxlength="32" placeholder="Nombre del outfit" aria-label="Nombre del outfit" />
+          <button type="button" class="zv-btn-gold" id="zv-save-outfit">GUARDAR OUTFIT ACTUAL</button>
+        </div>
+        <div id="zv-outfit-feedback" role="status" style="min-height:16px;font-size:11px;color:var(--zav-gold-light);"></div>
+      </section>
+      <div class="zv-outfit-grid" id="zv-outfit-grid"></div>
+    `;
+
+    this.centerContainer.querySelector('#zv-outfits-back')?.addEventListener('click', () => {
+      this.activeTab = this.outfitsReturnTab;
+      this.setPlayerActionActive('');
+      this.activateSidebarTab(this.activeTab);
+      this.renderCenterContent();
+    });
+
+    this.centerContainer.querySelector('#zv-save-outfit')?.addEventListener('click', () => {
+      const nameInput = this.centerContainer.querySelector<HTMLInputElement>('#zv-outfit-name');
+      const name = nameInput?.value.trim() ?? '';
+      const feedback = this.centerContainer.querySelector<HTMLDivElement>('#zv-outfit-feedback');
+      if (!name) {
+        if (feedback) feedback.textContent = 'Escribe un nombre para el outfit.';
+        nameInput?.focus();
+        return;
+      }
+
+      try {
+        const appearance = this.customization.getAppearance();
+        const previewImage = this.captureOutfitPreview(appearance);
+        const newOutfit: SavedOutfit = {
+          id: `outfit-${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+          name,
+          clothing: {
+            shirtColor: appearance.shirtColor,
+            pantsColor: appearance.pantsColor,
+          },
+          equippedItems: [],
+          previewImage,
+          previewVersion: OUTFIT_PREVIEW_VERSION,
+          savedAt: Date.now(),
+        };
+        this.outfits.unshift(newOutfit);
+        try {
+          this.persistOutfits();
+        } catch (error) {
+          this.outfits = this.outfits.filter((outfit) => outfit.id !== newOutfit.id);
+          throw error;
+        }
+        if (nameInput) nameInput.value = '';
+        if (feedback) feedback.textContent = `Outfit "${name}" guardado con su vista del personaje.`;
+        this.renderOutfits();
+      } catch (error) {
+        console.error('No se pudo capturar el personaje para el outfit.', error);
+        if (feedback) {
+          feedback.textContent = error instanceof Error
+            ? error.message
+            : 'No se pudo guardar la vista del personaje.';
+        }
+      }
+    });
+
+    this.renderOutfits();
+  }
+
+  private captureOutfitPreview(appearance: CharacterAppearance): string {
+    if (!this.onCaptureOutfitPreview) {
+      throw new Error('La captura visual de outfits no está disponible.');
+    }
+    return this.onCaptureOutfitPreview(appearance);
+  }
+
+  private renderOutfits(): void {
+    const grid = this.centerContainer.querySelector<HTMLDivElement>('#zv-outfit-grid');
+    if (!grid) return;
+    grid.replaceChildren();
+
+    const feedback = this.centerContainer.querySelector<HTMLDivElement>('#zv-outfit-feedback');
+    let updatedLegacyPreview = false;
+    const currentAppearance = this.customization.getAppearance();
+
+    for (const outfit of this.outfits) {
+      if (!outfit.previewImage || outfit.previewVersion !== OUTFIT_PREVIEW_VERSION) {
+        try {
+          outfit.previewImage = this.captureOutfitPreview({
+            ...currentAppearance,
+            shirtColor: outfit.clothing.shirtColor,
+            pantsColor: outfit.clothing.pantsColor,
+          });
+          outfit.previewVersion = OUTFIT_PREVIEW_VERSION;
+          updatedLegacyPreview = true;
+        } catch (error) {
+          console.error(`No se pudo generar la vista de "${outfit.name}".`, error);
+          if (feedback) {
+            feedback.textContent = error instanceof Error
+              ? error.message
+              : 'No se pudo generar la vista de un outfit guardado.';
+          }
+        }
+      }
+
+      const card = document.createElement('article');
+      card.className = 'zv-outfit-card';
+      if (outfit.previewImage) {
+        const preview = document.createElement('img');
+        preview.className = 'zv-outfit-thumbnail';
+        preview.src = outfit.previewImage;
+        preview.alt = `Vista de ${outfit.name}`;
+        card.appendChild(preview);
+      }
+
+      const nameInput = document.createElement('input');
+      nameInput.type = 'text';
+      nameInput.className = 'zv-input';
+      nameInput.maxLength = 32;
+      nameInput.value = outfit.name;
+      nameInput.disabled = true;
+      nameInput.setAttribute('aria-label', `Nombre del outfit ${outfit.name}`);
+      card.appendChild(nameInput);
+
+      const renameButton = document.createElement('button');
+      renameButton.type = 'button';
+      renameButton.className = 'zv-btn-ghost';
+      renameButton.textContent = 'Renombrar';
+      renameButton.addEventListener('click', () => {
+        if (nameInput.disabled) {
+          nameInput.disabled = false;
+          nameInput.focus();
+          nameInput.select();
+          renameButton.textContent = 'Guardar nombre';
+          return;
+        }
+
+        const nextName = nameInput.value.trim();
+        if (!nextName) {
+          nameInput.value = outfit.name;
+          nameInput.focus();
+          return;
+        }
+        const previousName = outfit.name;
+        outfit.name = nextName;
+        nameInput.disabled = true;
+        nameInput.setAttribute('aria-label', `Nombre del outfit ${outfit.name}`);
+        renameButton.textContent = 'Renombrar';
+        try {
+          this.persistOutfits();
+        } catch (error) {
+          outfit.name = previousName;
+          nameInput.value = previousName;
+          nameInput.disabled = false;
+          renameButton.textContent = 'Guardar nombre';
+          if (feedback) feedback.textContent = error instanceof Error ? error.message : 'No se pudo guardar el nuevo nombre.';
+        }
+      });
+
+      const applyButton = document.createElement('button');
+      applyButton.type = 'button';
+      applyButton.className = 'zv-btn-gold';
+      applyButton.textContent = 'Usar outfit';
+      applyButton.addEventListener('click', () => {
+        this.customization.updateAppearance({
+          shirtColor: outfit.clothing.shirtColor,
+          pantsColor: outfit.clothing.pantsColor,
+        });
+        if (feedback) feedback.textContent = `Outfit "${outfit.name}" aplicado.`;
+      });
+
+      const deleteButton = document.createElement('button');
+      deleteButton.type = 'button';
+      deleteButton.className = 'zv-btn-ghost';
+      deleteButton.textContent = 'Eliminar';
+      deleteButton.addEventListener('click', () => {
+        const previousOutfits = this.outfits;
+        this.outfits = this.outfits.filter((entry) => entry.id !== outfit.id);
+        try {
+          this.persistOutfits();
+        } catch (error) {
+          this.outfits = previousOutfits;
+          if (feedback) feedback.textContent = error instanceof Error ? error.message : 'No se pudo eliminar el outfit.';
+        }
+        this.renderOutfits();
+      });
+
+      card.append(renameButton, applyButton, deleteButton);
+      grid.appendChild(card);
+    }
+
+    if (updatedLegacyPreview) {
+      try {
+        this.persistOutfits();
+      } catch (error) {
+        if (feedback) feedback.textContent = error instanceof Error ? error.message : 'No se pudo actualizar la vista guardada.';
+      }
+    }
+    if (this.outfits.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'zv-studio-section';
+      empty.textContent = 'Todavía no tienes outfits. Ajusta tu ropa en “Mi ropa” y guarda tu primer outfit aquí.';
+      grid.appendChild(empty);
+    }
+  }
+
   private activateSidebarTab(tab: string): void {
     this.root.querySelectorAll<HTMLButtonElement>('.zv-nav-btn').forEach((button) => {
       button.classList.toggle('active', button.textContent === tab);
@@ -1271,6 +2537,7 @@ export class ZavotageMenuUI {
         // Refleja edad/país/bio guardados también en el estado del menú
         this.stats.username = saved.name;
       },
+      onSignOut: () => this.signOutFromProfile(),
       onRerender: (tab) => {
         this.miPerfilTab = tab;
         this.renderMiPerfilPanel();

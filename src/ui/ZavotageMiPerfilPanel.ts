@@ -148,7 +148,7 @@ export function renderMiPerfilPanel(player: MiPerfilPlayer = DEMO_MIPERFIL_PLAYE
         <div class="mp-handle">${player.handle} · ${country.name} ${country.flag}${player.showAge ? ` · ${player.age} años` : ''} · PASE ${player.passName ?? 'GRATIS'}</div>
         <p class="mp-bio" id="mpBioText">${player.bio}</p>
         <div class="mp-bio-edit" id="mpBioEdit" style="display:none"><textarea id="mpBioInput" maxlength="150" rows="2">${player.bio}</textarea><div class="mp-bio-actions"><span id="mpBioCount">${player.bio.length}/150</span><button class="mp-btn-ghost" data-action="cancel-bio">Cancelar</button><button class="mp-btn-gold" data-action="save-bio">Guardar descripción</button></div></div>
-        <div class="mp-actions"><button class="mp-btn-ghost" data-action="open-notif">🔔 <span id="mpNotifCount">Notificaciones</span></button><button class="mp-btn-gold" data-action="edit-bio">✏️ Editar descripción</button><button class="mp-btn-ghost" data-action="share">↗ Compartir perfil</button><button class="mp-btn-ghost" data-action="goto-opciones">⚙ Opciones</button></div>
+        <div class="mp-actions"><button class="mp-btn-ghost" data-action="open-notif">🔔 <span id="mpNotifCount">Notificaciones</span></button><button class="mp-btn-gold" data-action="edit-bio">✏️ Editar descripción</button><button class="mp-btn-ghost" data-action="share">↗ Compartir perfil</button><button class="mp-btn-ghost" data-action="goto-opciones">⚙ Opciones</button><button class="mp-btn-signout" type="button" data-action="sign-out">Cerrar Sesión</button></div>
       </div>
       <div class="mp-xp"><div class="mp-xp-top"><span>XP ${fmt(player.xp)} / ${fmt(player.xpGoal)}</span><b>${pct}%</b></div><div class="mp-xp-bar"><i style="width:${pct}%"></i></div><div class="mp-xp-job">${player.job}</div></div>
     </section>
@@ -227,6 +227,7 @@ export interface MiPerfilInitOpts {
     onSave: (player: MiPerfilPlayer) => void;
     onCreatePost?: (post: MiPerfilPost) => void;
     onDeletePost?: (postId: string) => void;
+    onSignOut: () => Promise<void>;
     onRerender: (tab: 'FEED' | 'EVENTOS' | 'VESTUARIO' | 'OPCIONES') => void;
 }
 
@@ -239,6 +240,18 @@ export function initMiPerfilPanel(root: HTMLElement, opts: MiPerfilInitOpts): vo
     // Tabs
     root.querySelectorAll('[data-tab]').forEach(b => b.addEventListener('click', () => opts.onRerender((b as HTMLElement).dataset.tab as 'FEED' | 'EVENTOS' | 'VESTUARIO' | 'OPCIONES')));
     root.querySelector('[data-action="goto-opciones"]')?.addEventListener('click', () => opts.onRerender('OPCIONES'));
+    const signOutButton = root.querySelector<HTMLButtonElement>('[data-action="sign-out"]');
+    signOutButton?.addEventListener('click', async () => {
+        signOutButton.disabled = true;
+        try {
+            await opts.onSignOut();
+        } catch (error) {
+            console.error('No se pudo cerrar la sesión de Zavotage.', error);
+            toast('No se pudo cerrar sesión. Intenta de nuevo.');
+        } finally {
+            if (signOutButton.isConnected) signOutButton.disabled = false;
+        }
+    });
     // Editar descripción — inline
     const bioText = root.querySelector('#mpBioText') as HTMLElement | null;
     const bioEdit = root.querySelector('#mpBioEdit') as HTMLElement | null;
@@ -558,6 +571,9 @@ export const MIPERFIL_CSS = `
 .mp-actions{display:flex;gap:8px;flex-wrap:wrap;margin-top:8px}
 .mp-btn-gold{background:linear-gradient(90deg,#B45309,#F59E0B);border:0;border-radius:8px;padding:9px 14px;color:#111827;font-size:11px;font-weight:800;letter-spacing:.5px;cursor:pointer}
 .mp-btn-ghost{background:rgba(255,255,255,.06);border:1px solid rgba(255,255,255,.14);border-radius:8px;padding:9px 12px;color:#F3F4F6;font-size:11px;font-weight:700;cursor:pointer}
+.mp-btn-signout{background:#050505;border:1px solid rgba(212,175,55,.7);border-radius:8px;padding:9px 12px;color:#E7C76A;font-size:11px;font-weight:700;letter-spacing:.2px;cursor:pointer;transition:background .18s ease,border-color .18s ease}
+.mp-btn-signout:hover{background:rgba(212,175,55,.08);border-color:#D4AF37;color:#F5D67A}
+.mp-btn-signout:disabled{opacity:.55;cursor:wait}
 .mp-btn-gold.small,.mp-btn-ghost.small{padding:7px 10px;font-size:10px}
 .mp-xp{min-width:200px;flex:1}
 .mp-xp-top{display:flex;justify-content:space-between;font-size:11px;color:#9CA3AF}.mp-xp-top b{color:#FBBF24}

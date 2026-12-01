@@ -44,6 +44,9 @@ new ZavotageMenuUI(customization, studio, (serverId) => {
   engine.setRenderTarget(isOpen ? previewContainer : null);
 }, (playerId, color) => {
   engine.setPlayerPreviewBackground(playerId, color);
+}, (appearance) => {
+  const characterClone = customization.createCharacterPreviewClone(appearance);
+  return engine.captureCharacterPreview(characterClone);
 });
 
 async function initScene(): Promise<void> {
