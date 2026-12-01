@@ -21,7 +21,8 @@ export function isR2ThumbnailUrl(value: string, assetId: string): boolean {
     const workerOrigin = new URL(getWorkerUrl('/')).origin;
     return url.origin === workerOrigin
       && (url.pathname === `/assets/${assetId}/thumbnail.png`
-        || url.pathname === `/assets/${assetId}/thumbnail.jpg`);
+        || url.pathname === `/assets/${assetId}/thumbnail.jpg`
+        || url.pathname === `/assets/${assetId}/thumbnail.webp`);
   } catch {
     return false;
   }
@@ -48,7 +49,7 @@ async function readJson(response: Response): Promise<Record<string, unknown>> {
 async function uploadToR2(
   file: File,
   assetId: string,
-  fileName: 'model.glb' | 'thumbnail.png' | 'thumbnail.jpg',
+  fileName: 'model.glb' | 'thumbnail.png' | 'thumbnail.jpg' | 'thumbnail.webp',
   contentType: string,
   maxBytes: number,
 ): Promise<string> {
@@ -101,8 +102,9 @@ export async function uploadThumbnail(file: File, assetId: string): Promise<stri
   const contentType = file.type;
   const fileName = contentType === 'image/png' ? 'thumbnail.png'
     : contentType === 'image/jpeg' ? 'thumbnail.jpg'
+      : contentType === 'image/webp' ? 'thumbnail.webp'
       : '';
-  if (!fileName) throw new Error('La miniatura debe ser PNG o JPG.');
+  if (!fileName) throw new Error('La miniatura debe ser PNG, JPG o WebP.');
   await uploadToR2(file, assetId, fileName, contentType, 5 * 1024 * 1024);
   return getWorkerUrl(`/assets/${assetId}/${fileName}`);
 }

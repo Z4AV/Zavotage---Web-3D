@@ -139,50 +139,275 @@ service cloud.firestore {
     }
 
     function validAsset(data, assetId) {
-        return data.keys().hasAll([
-            'assetId', 'ownerUid', 'ownerUsername', 'title', 'category',
-            'isLimitedEdition', 'uploadFee', 'visibility', 'glbUrl',
-            'thumbnailUrl', 'price', 'createdAt'
-          ])
-          && data.keys().hasOnly([
-            'assetId', 'ownerUid', 'ownerUsername', 'title', 'category',
-            'isLimitedEdition', 'uploadFee', 'visibility', 'glbUrl',
-            'thumbnailUrl', 'price', 'createdAt'
-          ])
-          && data.assetId == assetId
-          && data.ownerUid is string
-          && data.ownerUsername is string
-          && data.ownerUsername.size() > 0
-          && data.ownerUsername.size() <= 20
-          && data.title is string
-          && data.title.size() > 0
-          && data.title.size() <= 100
-          && data.category in ['Mueble', 'Paisaje', 'Iluminación', 'Avatar/Ropa', 'Decoración', 'Estructura']
-          && data.isLimitedEdition is bool
-          && data.uploadFee is int
-          && data.uploadFee == (data.isLimitedEdition ? 250 : 50)
-          && data.visibility in ['public', 'private']
-          && data.glbUrl is string
-          && data.glbUrl.size() > 0
-          && data.glbUrl.size() <= 2048
-          && data.thumbnailUrl is string
-          && data.thumbnailUrl.size() <= 2048
-          && data.price is number
-          && data.price >= 0
-          && data.createdAt is timestamp;
+      return data.keys().hasAll([
+          'assetId', 'ownerUid', 'ownerUsername', 'title', 'category',
+          'isLimitedEdition', 'uploadFee', 'visibility', 'glbUrl',
+          'thumbnailUrl', 'price', 'totalCopies', 'remainingCopies',
+          'soldCopies', 'serialStart', 'unlimited', 'soldOut',
+          'lastSaleId', 'createdAt'
+        ])
+        && data.keys().hasOnly([
+          'assetId', 'ownerUid', 'ownerUsername', 'title', 'category',
+          'isLimitedEdition', 'uploadFee', 'visibility', 'glbUrl',
+          'thumbnailUrl', 'price', 'totalCopies', 'remainingCopies',
+          'soldCopies', 'serialStart', 'unlimited', 'soldOut',
+          'lastSaleId', 'createdAt'
+        ])
+        && data.assetId == assetId
+        && data.ownerUid is string
+        && data.ownerUid != 'zavotage'
+        && data.ownerUsername is string
+        && data.ownerUsername.size() > 0
+        && data.ownerUsername.size() <= 20
+        && data.title is string
+        && data.title.size() > 0
+        && data.title.size() <= 100
+        && data.category in ['Mueble', 'Paisaje', 'Iluminación', 'Avatar/Ropa', 'Decoración', 'Estructura']
+        && data.isLimitedEdition is bool
+        && data.uploadFee is int
+        && data.uploadFee == (data.isLimitedEdition ? 250 : 50)
+        && data.visibility in ['public', 'private']
+        && data.glbUrl is string
+        && data.glbUrl.size() > 0
+        && data.glbUrl.size() <= 2048
+        && data.thumbnailUrl is string
+        && data.thumbnailUrl.size() <= 2048
+        && data.price is int
+        && data.price >= 0
+        && data.price <= 9007199254740991
+        && data.soldCopies is int
+        && data.soldCopies >= 0
+        && data.serialStart == 1
+        && data.lastSaleId is string
+        && data.createdAt is timestamp
+        && (data.isLimitedEdition
+          ? data.totalCopies is int
+            && data.totalCopies >= 3
+            && data.totalCopies <= 1000
+            && data.remainingCopies is int
+            && data.remainingCopies >= 0
+            && data.remainingCopies <= data.totalCopies
+            && data.remainingCopies + data.soldCopies == data.totalCopies
+            && data.unlimited == false
+            && data.soldOut == (data.remainingCopies == 0)
+          : data.totalCopies == null
+            && data.remainingCopies == null
+            && data.unlimited == true
+            && data.soldOut == false);
+    }
+
+    function validUploadFee(data, assetId) {
+      let asset = getAfter(/databases/$(database)/documents/assets/$(assetId)).data;
+      let ownerBefore = get(/databases/$(database)/documents/wallets/$(data.ownerUid)).data;
+      let ownerAfter = getAfter(/databases/$(database)/documents/wallets/$(data.ownerUid)).data;
+      let systemBefore = get(/databases/$(database)/documents/wallets/zavotage).data;
+      let systemAfter = getAfter(/databases/$(database)/documents/wallets/zavotage).data;
+      return data.keys().hasOnly(['assetId', 'ownerUid', 'amount', 'createdAt'])
+        && data.assetId == assetId
+        && data.ownerUid == request.auth.uid
+        && data.amount is int
+        && data.amount in [50, 250]
+        && data.createdAt == request.time
+        && asset.assetId == assetId
+        && asset.ownerUid == data.ownerUid
+        && asset.uploadFee == data.amount
+        && ownerBefore.balance is int
+        && ownerAfter.balance == ownerBefore.balance - data.amount
+        && systemBefore.balance is int
+        && systemAfter.balance == systemBefore.balance + data.amount;
+    }
+
+    function validSaleFee(data, saleId) {
+      let assetBefore = get(/databases/$(database)/documents/assets/$(data.assetId)).data;
+      let assetAfter = getAfter(/databases/$(database)/documents/assets/$(data.assetId)).data;
+      let copyAfter = getAfter(/databases/$(database)/documents/assetCopies/$(saleId)).data;
+      let buyerBefore = get(/databases/$(database)/documents/wallets/$(data.buyerId)).data;
+      let buyerAfter = getAfter(/databases/$(database)/documents/wallets/$(data.buyerId)).data;
+      let sellerBefore = get(/databases/$(database)/documents/wallets/$(data.sellerId)).data;
+      let sellerAfter = getAfter(/databases/$(database)/documents/wallets/$(data.sellerId)).data;
+      let systemBefore = get(/databases/$(database)/documents/wallets/zavotage).data;
+      let systemAfter = getAfter(/databases/$(database)/documents/wallets/zavotage).data;
+      return data.keys().hasOnly([
+          'assetId', 'buyerId', 'sellerId', 'price', 'fee',
+          'sellerReceives', 'serialNumber', 'totalCopies', 'createdAt'
+        ])
+        && data.assetId is string
+        && data.buyerId == request.auth.uid
+        && data.sellerId == assetBefore.ownerUid
+        && data.sellerId != data.buyerId
+        && data.sellerId != 'zavotage'
+        && assetBefore.visibility == 'public'
+        && assetBefore.price == data.price
+        && data.price is int
+        && data.price >= 0
+        && data.price <= 9007199254740991
+        && data.fee == math.floor(data.price * 0.03)
+        && data.sellerReceives == data.price - data.fee
+        && data.serialNumber == assetBefore.serialStart + assetBefore.soldCopies
+        && data.totalCopies == assetBefore.totalCopies
+        && data.createdAt == request.time
+        && assetAfter.lastSaleId == saleId
+        && assetAfter.soldCopies == assetBefore.soldCopies + 1
+        && (assetBefore.isLimitedEdition
+          ? !assetBefore.soldOut
+            && assetBefore.remainingCopies > 0
+            && assetAfter.remainingCopies == assetBefore.remainingCopies - 1
+            && assetAfter.soldOut == (assetAfter.remainingCopies == 0)
+          : assetAfter.remainingCopies == null && assetAfter.soldOut == false)
+        && copyAfter.assetId == data.assetId
+        && copyAfter.purchaseId == saleId
+        && copyAfter.ownerUid == data.buyerId
+        && copyAfter.sellerUid == data.sellerId
+        && copyAfter.title == assetBefore.title
+        && copyAfter.thumbnailUrl == assetBefore.thumbnailUrl
+        && copyAfter.serialNumber == data.serialNumber
+        && copyAfter.totalCopies == data.totalCopies
+        && copyAfter.createdAt == request.time
+        && buyerBefore.balance is int
+        && buyerAfter.balance == buyerBefore.balance - data.price
+        && sellerBefore.balance is int
+        && sellerAfter.balance == sellerBefore.balance + data.sellerReceives
+        && systemBefore.balance is int
+        && systemAfter.balance == systemBefore.balance + data.fee;
+    }
+
+    function validSaleAssetUpdate(assetId) {
+      let saleId = request.resource.data.lastSaleId;
+      let sale = getAfter(/databases/$(database)/documents/zavotageFees/$(saleId)).data;
+      return signedIn()
+        && sale.assetId == assetId
+        && sale.buyerId == request.auth.uid
+        && sale.sellerId == resource.data.ownerUid
+        && resource.data.visibility == 'public'
+        && resource.data.lastSaleId != saleId
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+          'remainingCopies', 'soldCopies', 'soldOut', 'lastSaleId'
+        ])
+        && request.resource.data.soldCopies == resource.data.soldCopies + 1
+        && request.resource.data.soldOut == (resource.data.isLimitedEdition
+          ? resource.data.remainingCopies == 1
+          : false)
+        && (resource.data.isLimitedEdition
+          ? !resource.data.soldOut
+            && resource.data.remainingCopies > 0
+            && request.resource.data.remainingCopies == resource.data.remainingCopies - 1
+          : request.resource.data.remainingCopies == null);
+    }
+
+    function validWalletUpdate(walletId) {
+      let transactionId = request.resource.data.lastTransactionId;
+      let transactionType = request.resource.data.lastTransactionType;
+      return request.resource.data.keys().hasAll([
+          'balance', 'updatedAt', 'lastTransactionId', 'lastTransactionType'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'balance', 'updatedAt', 'lastTransactionId', 'lastTransactionType'
+        ])
+        && request.resource.data.balance is int
+        && request.resource.data.balance >= 0
+        && request.resource.data.balance <= 9007199254740991
+        && request.resource.data.updatedAt == request.time
+        && transactionId is string
+        && transactionId != resource.data.lastTransactionId
+        && (transactionType == 'upload'
+          ? validUploadWalletUpdate(walletId, transactionId)
+          : transactionType == 'sale' && validSaleWalletUpdate(walletId, transactionId));
+    }
+
+    function validUploadWalletUpdate(walletId, transactionId) {
+      let upload = getAfter(/databases/$(database)/documents/zavotageUploadFees/$(transactionId)).data;
+      return upload.createdAt == request.time
+        && (walletId == upload.ownerUid
+          ? request.auth.uid == upload.ownerUid
+            && request.resource.data.balance == resource.data.balance - upload.amount
+          : walletId == 'zavotage'
+            && request.resource.data.balance == resource.data.balance + upload.amount);
+    }
+
+    function validSaleWalletUpdate(walletId, transactionId) {
+      let sale = getAfter(/databases/$(database)/documents/zavotageFees/$(transactionId)).data;
+      let assetBefore = get(/databases/$(database)/documents/assets/$(sale.assetId)).data;
+      let assetAfter = getAfter(/databases/$(database)/documents/assets/$(sale.assetId)).data;
+      return sale.createdAt == request.time
+        && assetBefore.lastSaleId != transactionId
+        && assetAfter.lastSaleId == transactionId
+        && (walletId == sale.buyerId
+          ? request.auth.uid == sale.buyerId
+            && request.resource.data.balance == resource.data.balance - sale.price
+          : walletId == sale.sellerId
+            ? request.resource.data.balance == resource.data.balance + sale.sellerReceives
+            : walletId == 'zavotage'
+              && request.resource.data.balance == resource.data.balance + sale.fee);
+    }
+
+    match /wallets/{walletId} {
+      allow read: if signedIn() && (walletId == request.auth.uid || walletId == 'zavotage');
+      allow create: if owns(walletId)
+        && walletId != 'zavotage'
+        && request.resource.data.keys().hasAll([
+          'balance', 'updatedAt', 'lastTransactionId', 'lastTransactionType'
+        ])
+        && request.resource.data.keys().hasOnly([
+          'balance', 'updatedAt', 'lastTransactionId', 'lastTransactionType'
+        ])
+        && request.resource.data.balance == 0
+        && request.resource.data.lastTransactionId == ''
+        && request.resource.data.lastTransactionType == ''
+        && request.resource.data.updatedAt == request.time;
+      allow update: if signedIn() && validWalletUpdate(walletId);
+      allow delete: if false;
+    }
+
+    match /zavotageUploadFees/{assetId} {
+      allow read: if signedIn() && resource.data.ownerUid == request.auth.uid;
+      allow create: if signedIn() && validUploadFee(request.resource.data, assetId);
+      allow update, delete: if false;
+    }
+
+    match /zavotageFees/{saleId} {
+      allow read: if signedIn()
+        && (resource.data.buyerId == request.auth.uid || resource.data.sellerId == request.auth.uid);
+      allow create: if signedIn() && validSaleFee(request.resource.data, saleId);
+      allow update, delete: if false;
+    }
+
+    match /assetCopies/{purchaseId} {
+      allow read: if owns(resource.data.ownerUid);
+      allow create: if signedIn()
+        && request.resource.data.keys().hasOnly([
+          'purchaseId', 'assetId', 'title', 'thumbnailUrl', 'ownerUid',
+          'sellerUid', 'serialNumber', 'totalCopies', 'createdAt'
+        ])
+        && request.resource.data.purchaseId == purchaseId
+        && request.resource.data.ownerUid == request.auth.uid
+        && request.resource.data.createdAt == request.time
+        && getAfter(/databases/$(database)/documents/zavotageFees/$(purchaseId)).data.buyerId == request.auth.uid
+        && getAfter(/databases/$(database)/documents/zavotageFees/$(purchaseId)).data.assetId == request.resource.data.assetId
+        && getAfter(/databases/$(database)/documents/zavotageFees/$(purchaseId)).data.serialNumber == request.resource.data.serialNumber;
+      allow update, delete: if false;
     }
 
     match /assets/{assetId} {
-        allow read: if resource.data.visibility == 'public' || owns(resource.data.ownerUid);
-        allow create: if owns(request.resource.data.ownerUid)
-          && request.resource.data.createdAt == request.time
-          && validAsset(request.resource.data, assetId);
-        allow update: if owns(resource.data.ownerUid)
+      allow read: if resource.data.visibility == 'public' || owns(resource.data.ownerUid);
+      allow create: if owns(request.resource.data.ownerUid)
+        && request.resource.data.createdAt == request.time
+        && validAsset(request.resource.data, assetId)
+        && getAfter(/databases/$(database)/documents/zavotageUploadFees/$(assetId)).data.ownerUid == request.auth.uid
+        && getAfter(/databases/$(database)/documents/zavotageUploadFees/$(assetId)).data.amount == request.resource.data.uploadFee;
+      allow update: if (
+          owns(resource.data.ownerUid)
           && request.resource.data.ownerUid == resource.data.ownerUid
           && request.resource.data.assetId == resource.data.assetId
           && request.resource.data.createdAt == resource.data.createdAt
-          && validAsset(request.resource.data, assetId);
-        allow delete: if owns(resource.data.ownerUid);
+          && validAsset(request.resource.data, assetId)
+          && request.resource.data.diff(resource.data).affectedKeys().hasOnly([
+            'ownerUsername', 'title', 'category', 'visibility', 'thumbnailUrl', 'price'
+          ])
+        ) || (
+          validAsset(request.resource.data, assetId)
+          && validSaleAssetUpdate(assetId)
+        );
+      allow delete: if owns(resource.data.ownerUid);
     }
   }
 }

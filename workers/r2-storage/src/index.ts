@@ -126,15 +126,21 @@ async function readAsset(
   return { ownerUid, visibility };
 }
 
-function getFileName(value: string | null): 'model.glb' | 'thumbnail.png' | 'thumbnail.jpg' {
-  if (value === 'model.glb' || value === 'thumbnail.png' || value === 'thumbnail.jpg') return value;
+function getFileName(value: string | null): 'model.glb' | 'thumbnail.png' | 'thumbnail.jpg' | 'thumbnail.webp' {
+  if (
+    value === 'model.glb'
+    || value === 'thumbnail.png'
+    || value === 'thumbnail.jpg'
+    || value === 'thumbnail.webp'
+  ) return value;
   throw new HttpError(400, 'El archivo solicitado no es válido.');
 }
 
 function getContentType(fileName: string): string {
   return fileName === 'model.glb' ? 'model/gltf-binary'
     : fileName === 'thumbnail.png' ? 'image/png'
-      : 'image/jpeg';
+      : fileName === 'thumbnail.webp' ? 'image/webp'
+        : 'image/jpeg';
 }
 
 function getFileSizeLimit(fileName: string): number {
@@ -227,7 +233,7 @@ async function handleDelete(request: Request, env: Env, assetId: string): Promis
   const uid = await authenticate(getBearerToken(request), env);
   if (!uid) throw new HttpError(401, 'Inicia sesión para eliminar archivos de R2.');
   const client = getS3Client(env);
-  await Promise.all(['model.glb', 'thumbnail.png', 'thumbnail.jpg'].map((fileName) => (
+  await Promise.all(['model.glb', 'thumbnail.png', 'thumbnail.jpg', 'thumbnail.webp'].map((fileName) => (
     client.send(new DeleteObjectCommand({
       Bucket: env.R2_BUCKET_NAME,
       Key: `assets/${uid}/${assetId}/${fileName}`,
@@ -251,7 +257,7 @@ export default {
         return handleDownloadUrl(request, env, downloadMatch[1]);
       }
 
-      const assetMatch = pathname.match(/^\/assets\/([a-f0-9-]{36})\/(model\.glb|thumbnail\.(?:png|jpg))$/i);
+      const assetMatch = pathname.match(/^\/assets\/([a-f0-9-]{36})\/(model\.glb|thumbnail\.(?:png|jpg|webp))$/i);
       if (request.method === 'GET' && assetMatch) {
         const fileName = getFileName(assetMatch[2].toLowerCase());
         return handleAssetRead(request, env, assetMatch[1], fileName);

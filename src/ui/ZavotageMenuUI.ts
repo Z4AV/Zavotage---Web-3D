@@ -2,6 +2,7 @@ import type { User } from 'firebase/auth';
 import { CharacterCustomization } from '../systems/CharacterCustomization';
 import { ZavotageStudioEngine } from '../studio/ZavotageStudioEngine';
 import type { ZavotageModelEditor } from '../studio/ZavotageModelEditor';
+import { ZavotageStudioPreview } from '../studio/ZavotageStudioPreview';
 import type { SpaceCategory } from '../studio/ZavotageStudioEngine';
 import type { CharacterAppearance } from '../types/game.types';
 import type { StudioItem } from '../data/StudioItem';
@@ -9,10 +10,13 @@ import { isFirebaseConfigured } from '../services/firebaseConfig';
 import { formatSerial } from '../data/StudioItem';
 import {
   ASSET_CATEGORIES,
+  getOwnedAssetCopies,
   getOwnerAssets,
   getPublicAssets,
+  purchaseAsset,
   publishAsset,
   type AssetCategory,
+  type AssetCopy,
   type AssetVisibility,
   type StudioAsset,
 } from '../services/assets';
@@ -54,6 +58,7 @@ export class ZavotageMenuUI {
   private root: HTMLDivElement;
   private studioModal!: HTMLDivElement;
   private modelEditor?: ZavotageModelEditor;
+  private studioPreview?: ZavotageStudioPreview;
   private isOpen = true;
   private isStudioOpen = false;
   private authMode: 'login' | 'register' = 'login';
@@ -68,6 +73,9 @@ export class ZavotageMenuUI {
   private publicAssetsError = '';
   private selectedAssetFile?: File;
   private selectedAssetThumbnail?: File;
+  private cameraThumbnailFile?: File;
+  private cameraThumbnailDataUrl = '';
+  private thumbnailPreviewObjectUrl = '';
   private crews: Crew[] = DEMO_CREWS.map((crew) => ({ ...crew }));
   private rewards: RewardItem[] = DEMO_REWARDS.map((reward) => ({ ...reward }));
   private miPerfilPlayer: MiPerfilPlayer = { ...DEMO_MIPERFIL_PLAYER };
@@ -848,13 +856,10 @@ export class ZavotageMenuUI {
       .zv-creator-label { margin:4px 6px 8px; color:var(--zav-gold); font-size:9px; letter-spacing:2px; }
       .zv-creator-nav { height:38px; text-align:left; background:transparent; border:1px solid transparent; color:var(--zav-bone-dim); border-radius:6px; padding:0 10px; cursor:pointer; }
       .zv-creator-nav.active,.zv-creator-nav:hover { background:#161616; border-color:rgba(212,175,55,.42); color:var(--zav-gold-light); }
-      .zv-creator-viewport { min-width:0; min-height:0; display:grid; grid-template-rows:38px minmax(0,1fr) 54px; background:#050505; }
-      .zv-creator-toolbar { display:flex; justify-content:space-between; align-items:center; padding:0 10px; border-bottom:1px solid rgba(212,175,55,.15); color:var(--zav-bone-dim); font-size:9px; }.zv-creator-toolbar button{width:28px;height:28px;margin-left:4px;border:1px solid rgba(212,175,55,.3);background:#111;color:var(--zav-gold)}
-      .zv-creator-preview { position:relative; overflow:hidden; background:radial-gradient(circle at 50% 55%,rgba(212,175,55,.10),transparent 26%),#090909; }
-      .zv-creator-grid-floor { position:absolute; left:-20%; right:-20%; bottom:-28%; height:72%; transform:perspective(420px) rotateX(58deg); background-image:linear-gradient(rgba(212,175,55,.14) 1px,transparent 1px),linear-gradient(90deg,rgba(212,175,55,.14) 1px,transparent 1px); background-size:34px 34px; }
-      .zv-creator-object { position:absolute; left:50%; top:48%; transform:translate(-50%,-50%); width:110px;height:110px;border:1px solid var(--zav-gold);border-radius:50%;display:grid;place-items:center;font-size:52px;color:var(--zav-gold-light);box-shadow:0 0 42px rgba(212,175,55,.18); }
-      .zv-creator-axis { position:absolute; left:22px; bottom:20px; width:70px; height:70px; }.zv-creator-axis i{position:absolute;font-style:normal;font-size:10px}.axis-x{color:#D4AF37;left:52px;bottom:10px}.axis-y{color:#F5F0E6;left:12px;top:0}.axis-z{color:#C9C2B4;right:4px;bottom:28px}
-      .zv-creator-import { display:grid;grid-template-columns:180px 1fr;gap:8px;align-items:center;padding:8px;border-top:1px solid rgba(212,175,55,.15); }
+      .zv-creator-viewport { min-width:0; min-height:0; display:grid; grid-template-rows:auto minmax(0,1fr) auto; background:#050505; }
+      .zv-creator-toolbar { min-height:42px; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; padding:5px 8px; border-bottom:1px solid rgba(212,175,55,.15); color:var(--zav-bone-dim); font-size:9px; }.zv-creator-camera-controls{display:flex;gap:3px;flex-wrap:wrap;justify-content:flex-end}.zv-creator-toolbar button{min-width:28px;height:27px;padding:0 5px;border:1px solid rgba(212,175,55,.3);border-radius:4px;background:#111;color:var(--zav-gold);font-size:8px;cursor:pointer}.zv-creator-toolbar button.active,.zv-creator-toolbar button:hover{background:#D4AF37;color:#080808}
+      .zv-creator-preview { position:relative; min-height:220px; overflow:hidden; background:#050505; }.zv-creator-preview canvas{position:absolute;inset:0;width:100%;height:100%;display:block}.zv-creator-preview-empty{position:absolute;inset:0;display:grid;place-content:center;gap:6px;z-index:1;pointer-events:none;color:var(--zav-gold-light);text-align:center;font-size:12px}.zv-creator-preview-empty[hidden]{display:none}.zv-creator-preview-empty span{color:var(--zav-bone-dim);font-size:10px}.zv-creator-preview-status{position:absolute;z-index:2;left:8px;bottom:7px;max-width:70%;padding:4px 7px;border-radius:4px;background:rgba(0,0,0,.7);color:var(--zav-bone-dim);font-size:9px;pointer-events:none}
+      .zv-creator-import { display:grid;grid-template-columns:minmax(100px,1fr) auto minmax(120px,1fr);gap:8px;align-items:center;padding:8px;border-top:1px solid rgba(212,175,55,.15); }.zv-creator-import label{display:grid;gap:5px;color:var(--zav-bone-dim);font-size:9px}.zv-creator-import input[type="file"]{width:100%;padding:5px;color:var(--zav-bone-dim);font-size:9px}.zv-preview-thumb{display:block;width:60px;height:42px;margin-bottom:4px;object-fit:cover;border:1px solid rgba(212,175,55,.4);border-radius:4px;background:#080808}.zv-preview-thumb[hidden]{display:none}.zv-preview-capture{min-height:32px;padding:5px 8px;border:1px solid var(--zav-gold);border-radius:5px;background:#D4AF37;color:#080808;font-size:9px;font-weight:800;cursor:pointer}.zv-preview-capture:disabled{opacity:.55;cursor:wait}
       .zv-creator-inspector { grid-row:1/3; grid-column:3; border-left:1px solid rgba(212,175,55,.22); padding:12px; background:#0d0d0d; overflow-y:auto; display:flex;flex-direction:column;gap:8px; }.zv-creator-inspector label{display:grid;gap:4px;font-size:9px;color:var(--zav-bone-dim)}
       .zv-creator-transform{border:1px solid rgba(212,175,55,.18);padding:8px;display:grid;grid-template-columns:repeat(2,1fr);gap:6px}.zv-creator-transform>div{grid-column:1/3;color:var(--zav-gold);font-size:9px}.zv-creator-transform input{width:100%;background:#080808;border:1px solid rgba(212,175,55,.25);color:var(--zav-bone);padding:6px}
       .zv-creator-assets { grid-column:2; grid-row:2; min-height:0; overflow:auto; border-top:1px solid rgba(212,175,55,.22); background:#0a0a0a; padding:10px; }.zv-creator-assets-head{display:flex;justify-content:space-between;color:var(--zav-bone-dim);font-size:9px;margin-bottom:8px}.zv-creator-assets-head b{color:var(--zav-gold)}
@@ -887,6 +892,7 @@ export class ZavotageMenuUI {
       .zv-product-name { margin-top:8px; font-weight:900; letter-spacing:0; }.zv-product-price { color:var(--zav-gold-light); font-size:18px; font-weight:900; margin:5px 0; }.zv-product-actions { display:grid; grid-template-columns:1fr 1fr 1fr; gap:5px; }.zv-product-actions button { font-size:9px; padding:7px 4px; }
       .zv-assets-section { margin-top:16px; }.zv-assets-section-title { color:var(--zav-gold-light); font-size:12px; letter-spacing:.6px; }.zv-assets-category { margin-top:12px; }.zv-assets-category h4 { margin:0 0 7px; color:var(--zav-gold); font-size:11px; }.zv-assets-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(175px,1fr)); gap:9px; }.zv-public-asset-card { min-width:0; position:relative; overflow:hidden; padding:9px; border:1px solid rgba(212,175,55,.3); border-radius:9px; background:#111; }.zv-public-asset-thumbnail { display:grid; height:90px; place-items:center; overflow:hidden; border-radius:6px; background:#080808; color:var(--zav-gold); font-size:32px; }.zv-public-asset-thumbnail img { width:100%; height:100%; object-fit:cover; }.zv-public-asset-details strong,.zv-public-asset-details span,.zv-public-asset-details b { display:block; overflow:hidden; margin-top:5px; text-overflow:ellipsis; white-space:nowrap; }.zv-public-asset-details strong { font-size:11px; }.zv-public-asset-details span { color:var(--zav-bone-dim); font-size:9px; }.zv-public-asset-details b { color:var(--zav-gold-light); font-size:11px; }      .zv-limited-edition-badge { position:absolute; top:14px; left:14px; padding:4px 6px; border-radius:4px; background:var(--zav-gold); color:#080808; font-size:8px; font-weight:900; letter-spacing:.3px; }.zv-public-asset-link { display:block; width:100%; margin-top:8px; padding:7px; border:1px solid var(--zav-gold); border-radius:6px; background:transparent; color:var(--zav-gold-light); cursor:pointer; font-family:inherit; font-size:9px; text-align:center; text-decoration:none; }.zv-assets-empty { color:var(--zav-bone-dim); font-size:10px; }
       .zv-creator-import label { display:grid; gap:6px; color:var(--zav-bone-dim); font-size:10px; }.zv-creator-import input[type="file"] { width:100%; padding:8px; color:var(--zav-bone-dim); font-size:10px; }.zv-upload-fee { padding:10px; border:1px solid rgba(212,175,55,.4); border-radius:8px; color:var(--zav-bone-dim); font-size:11px; }.zv-upload-fee b { color:var(--zav-gold-light); font-size:13px; }
+      .zv-copy-control{display:grid;grid-template-columns:1fr 72px;gap:7px;align-items:center;padding:8px;border:1px solid rgba(212,175,55,.25);border-radius:7px;color:var(--zav-bone-dim);font-size:10px}.zv-copy-control[hidden]{display:none}.zv-copy-control input{min-width:0}.zv-sale-fee{color:var(--zav-bone-dim);font-size:10px;line-height:1.5}.zv-sale-fee strong{color:var(--zav-gold-light)}.zv-asset-stock{display:block;color:var(--zav-gold-light);font-size:9px;margin-top:5px}.zv-asset-breakdown{display:block;color:var(--zav-bone-dim);font-size:9px;white-space:normal!important}.zv-public-asset-link.zv-buy-asset{background:var(--zav-gold);color:#080808;font-weight:800}.zv-public-asset-link:disabled{opacity:.5;cursor:not-allowed}.zv-copy-thumbnail{width:64px;height:48px;object-fit:cover;border-radius:4px;margin:0 10px 6px 0;float:left}
       .zv-shop-modal,.zv-gift-modal { position:fixed; inset:0; z-index:120; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.75); }.zv-shop-modal-box,.zv-gift-modal-box { width:min(480px,92vw); background:#0a0a0a; border:1px solid #D4AF37; border-radius:14px; padding:18px; }.zv-cart-drawer { position:fixed; right:0; top:0; bottom:0; z-index:130; width:min(380px,92vw); background:#0a0a0a; border-left:1px solid #D4AF37; padding:16px; overflow-y:auto; }.zv-cart-row { display:flex; justify-content:space-between; align-items:center; gap:8px; border-bottom:1px solid rgba(212,175,55,.25); padding:10px 0; }
 
       .zv-footer {
@@ -1911,6 +1917,9 @@ export class ZavotageMenuUI {
     if (!open) {
       this.modelEditor?.dispose();
       this.modelEditor = undefined;
+      this.studioPreview?.dispose();
+      this.studioPreview = undefined;
+      this.clearThumbnailPreviewObjectUrl();
     }
     if (open) {
       this.renderStudioModalContent();
@@ -2113,6 +2122,10 @@ export class ZavotageMenuUI {
         <div class="zv-creator-assets-head"><b>MIS MODELOS PUBLICADOS</b></div>
         <div id="zv-owner-assets" class="zv-studio-inventory" role="status">Cargando tus modelos…</div>
       </section>
+      <section class="zv-studio-section" style="margin-top:12px;">
+        <div class="zv-creator-assets-head"><b>COPIAS DE ASSETS ADQUIRIDAS</b></div>
+        <div id="zv-owned-asset-copies" class="zv-studio-inventory" role="status">Cargando tus copias…</div>
+      </section>
       <div class="zv-studio-inventory" id="zv-player-inventory-list"></div>
     `;
 
@@ -2155,6 +2168,7 @@ export class ZavotageMenuUI {
       container.textContent = 'Inicia sesión para consultar tus modelos privados.';
       return;
     }
+    void this.loadOwnedAssetCopies();
     try {
       const assets = await getOwnerAssets(this.currentUserId);
       if (!container.isConnected) return;
@@ -2166,11 +2180,20 @@ export class ZavotageMenuUI {
       assets.forEach((asset) => {
         const card = document.createElement('article');
         card.className = 'zv-studio-item';
+        if (isR2ThumbnailUrl(asset.thumbnailUrl, asset.assetId)) {
+          const thumbnail = document.createElement('img');
+          thumbnail.className = 'zv-copy-thumbnail';
+          thumbnail.src = asset.thumbnailUrl;
+          thumbnail.alt = '';
+          thumbnail.loading = 'lazy';
+          thumbnail.onerror = () => thumbnail.remove();
+          card.appendChild(thumbnail);
+        }
         const title = document.createElement('strong');
         title.textContent = asset.title;
         const details = document.createElement('div');
         details.style.cssText = 'margin-top:7px;color:var(--zav-bone-dim);font-size:10px;';
-        details.textContent = `${asset.category} · ${asset.visibility === 'public' ? 'Público' : 'Privado'} · ${asset.isLimitedEdition ? 'Limited Edition' : 'Normal'} · Subida: $ZAVE ${asset.uploadFee}`;
+        details.textContent = `${asset.category} · ${asset.visibility === 'public' ? 'Público' : 'Privado'} · ${asset.isLimitedEdition ? `Limited Edition · ${asset.soldCopies} vendidas / ${asset.totalCopies ?? 'sin stock válido'}` : 'Normal · ilimitado'} · Subida: $ZAVE ${asset.uploadFee}`;
         const link = document.createElement('button');
         link.type = 'button';
         link.className = 'zv-btn-ghost';
@@ -2183,6 +2206,54 @@ export class ZavotageMenuUI {
       console.error('No se pudieron cargar los modelos del inventario.', error);
       if (container.isConnected) {
         container.textContent = error instanceof Error ? error.message : 'No se pudieron cargar tus modelos.';
+      }
+    }
+  }
+
+  private async loadOwnedAssetCopies(): Promise<void> {
+    const container = this.centerContainer.querySelector<HTMLDivElement>('#zv-owned-asset-copies');
+    if (!container) return;
+    if (!this.currentUserId) {
+      container.textContent = 'Inicia sesión para consultar tus copias de assets.';
+      return;
+    }
+    try {
+      const copies = await getOwnedAssetCopies(this.currentUserId);
+      if (!container.isConnected) return;
+      container.replaceChildren();
+      if (!copies.length) {
+        container.textContent = 'Aún no tienes copias de assets adquiridas.';
+        return;
+      }
+      copies.forEach((copy: AssetCopy) => {
+        const card = document.createElement('article');
+        card.className = 'zv-studio-item';
+        if (isR2ThumbnailUrl(copy.thumbnailUrl, copy.assetId)) {
+          const thumbnail = document.createElement('img');
+          thumbnail.className = 'zv-copy-thumbnail';
+          thumbnail.src = copy.thumbnailUrl;
+          thumbnail.alt = '';
+          thumbnail.loading = 'lazy';
+          thumbnail.onerror = () => thumbnail.remove();
+          card.appendChild(thumbnail);
+        }
+        const title = document.createElement('strong');
+        title.textContent = copy.title;
+        const serial = document.createElement('div');
+        serial.style.cssText = 'margin-top:7px;color:var(--zav-gold-light);font-size:10px;';
+        serial.textContent = `Serie #${copy.serialNumber} de ${copy.totalCopies ?? '∞'}`;
+        const open = document.createElement('button');
+        open.type = 'button';
+        open.className = 'zv-btn-ghost';
+        open.textContent = 'ABRIR MODELO';
+        open.addEventListener('click', () => this.openAssetModel(copy.assetId, open));
+        card.append(title, serial, open);
+        container.appendChild(card);
+      });
+    } catch (error) {
+      console.error('No se pudieron cargar las copias del inventario.', error);
+      if (container.isConnected) {
+        container.textContent = error instanceof Error ? error.message : 'No se pudieron cargar tus copias.';
       }
     }
   }
@@ -2892,22 +2963,65 @@ export class ZavotageMenuUI {
     owner.textContent = `@${asset.ownerUsername} · ${asset.category}`;
     const price = document.createElement('b');
     price.textContent = `$ZAVE ${asset.price}`;
-    details.append(title, owner, price);
+    const fee = Math.floor(asset.price * 0.03);
+    const breakdown = document.createElement('span');
+    breakdown.className = 'zv-asset-breakdown';
+    breakdown.textContent = `Precio: ${asset.price} $ZAVE · Fee Zavotage 3% (${fee}) · Recibes: ${asset.price - fee} $ZAVE`;
+    details.append(title, owner, price, breakdown);
     if (asset.isLimitedEdition) {
       const badge = document.createElement('span');
       badge.className = 'zv-limited-edition-badge';
       badge.textContent = 'LIMITED EDITION';
-      card.append(thumbnail, badge, details);
+      const stock = document.createElement('span');
+      stock.className = 'zv-asset-stock';
+      stock.textContent = `Limited Edition - ${asset.remainingCopies ?? 0} / ${asset.totalCopies ?? '—'} restantes`;
+      card.append(thumbnail, badge, details, stock);
     } else {
       card.append(thumbnail, details);
     }
+    const buy = document.createElement('button');
+    buy.type = 'button';
+    buy.className = 'zv-public-asset-link zv-buy-asset';
+    const soldOut = asset.isLimitedEdition && asset.soldOut;
+    const ownAsset = this.currentUserId === asset.ownerUid;
+    buy.textContent = soldOut ? 'AGOTADO' : ownAsset ? 'TU MODELO' : 'COMPRAR';
+    buy.disabled = soldOut || ownAsset;
+    buy.addEventListener('click', () => void this.buyStudioAsset(asset, buy));
     const download = document.createElement('button');
     download.type = 'button';
     download.className = 'zv-public-asset-link';
     download.textContent = 'VER MODELO';
     download.addEventListener('click', () => this.openAssetModel(asset.assetId, download));
-    card.appendChild(download);
+    card.append(buy, download);
     return card;
+  }
+
+  private async buyStudioAsset(asset: StudioAsset, button: HTMLButtonElement): Promise<void> {
+    const fee = Math.floor(asset.price * 0.03);
+    const sellerReceives = asset.price - fee;
+    const confirmed = window.confirm(
+      `Comprar "${asset.title}" por ${asset.price} $ZAVE?\n\nFee Zavotage 3%: ${fee} $ZAVE.\nRecibe el vendedor: ${sellerReceives} $ZAVE.${asset.isLimitedEdition ? `\nCopias disponibles: ${asset.remainingCopies ?? 0} / ${asset.totalCopies ?? '—'}.` : ''}`,
+    );
+    if (!confirmed) return;
+    button.disabled = true;
+    button.textContent = 'PROCESANDO…';
+    try {
+      const purchase = await purchaseAsset(asset.assetId);
+      this.publicAssets = await getPublicAssets();
+      this.publicAssetsLoaded = true;
+      this.renderShopAssets();
+      if (this.activeTab === 'INVENTARIO') void this.loadOwnedAssetCopies();
+      this.showShopToast(
+        `Compra completada · ${purchase.price} $ZAVE · Fee ${purchase.fee} · recibes serie #${purchase.serialNumber}.`,
+      );
+    } catch (error) {
+      console.error(`No se pudo comprar el asset "${asset.assetId}".`, error);
+      this.showShopToast(error instanceof Error ? error.message : 'No se pudo completar la compra.');
+      if (button.isConnected) {
+        button.disabled = false;
+        button.textContent = 'COMPRAR';
+      }
+    }
   }
 
   private openAssetModel(assetId: string, button: HTMLButtonElement): void {
@@ -3000,9 +3114,50 @@ export class ZavotageMenuUI {
     const modal = document.createElement('div'); modal.className = 'zv-shop-modal'; modal.innerHTML = `<div class="zv-shop-modal-box" style="text-align:center"><div class="zv-studio-title">${title}</div><div style="margin:12px 0;color:var(--zav-bone-dim)">${message}</div><button type="button" class="zv-btn-gold" id="zv-success-close">Aceptar</button></div>`; modal.querySelector('#zv-success-close')?.addEventListener('click', () => modal.remove()); document.body.appendChild(modal);
   }
 
+  private setThumbnailPreview(file?: File, dataUrl = ''): void {
+    const image = this.studioModal.querySelector<HTMLImageElement>('#st-thumbnail-preview');
+    if (!image) return;
+    this.clearThumbnailPreviewObjectUrl();
+    const source = file ? URL.createObjectURL(file) : dataUrl;
+    if (file) this.thumbnailPreviewObjectUrl = source;
+    image.hidden = !source;
+    image.src = source;
+  }
+
+  private clearThumbnailPreviewObjectUrl(): void {
+    if (!this.thumbnailPreviewObjectUrl) return;
+    URL.revokeObjectURL(this.thumbnailPreviewObjectUrl);
+    this.thumbnailPreviewObjectUrl = '';
+  }
+
+  private async thumbnailFileFromDataUrl(dataUrl: string): Promise<File> {
+    const response = await fetch(dataUrl);
+    const blob = await response.blob();
+    if (blob.type !== 'image/webp' || blob.size === 0) {
+      throw new Error('La cámara del visor no generó una miniatura WebP válida.');
+    }
+    return new File([blob], `zavotage-thumbnail-${crypto.randomUUID()}.webp`, { type: 'image/webp' });
+  }
+
+  private async getPublishThumbnail(): Promise<File> {
+    if (this.selectedAssetThumbnail) return this.selectedAssetThumbnail;
+    if (this.cameraThumbnailFile) return this.cameraThumbnailFile;
+    const dataUrl = this.studioPreview?.captureThumbnail();
+    if (!dataUrl) throw new Error('No se pudo capturar una miniatura para el modelo.');
+    this.cameraThumbnailDataUrl = dataUrl;
+    this.cameraThumbnailFile = await this.thumbnailFileFromDataUrl(dataUrl);
+    this.setThumbnailPreview(undefined, dataUrl);
+    return this.cameraThumbnailFile;
+  }
+
   private renderStudioModalContent(): void {
+    this.studioPreview?.dispose();
+    this.studioPreview = undefined;
+    this.clearThumbnailPreviewObjectUrl();
     this.selectedAssetFile = undefined;
     this.selectedAssetThumbnail = undefined;
+    this.cameraThumbnailFile = undefined;
+    this.cameraThumbnailDataUrl = '';
     const blueprints = this.studio.getBlueprints();
     const inventory = this.studio.getInventory();
 
@@ -3036,11 +3191,29 @@ export class ZavotageMenuUI {
           </aside>
 
           <section class="zv-creator-viewport">
-            <div class="zv-creator-toolbar"><span>VISTA · PERSPECTIVA</span><div><button type="button">X</button><button type="button">Y</button><button type="button">Z</button></div></div>
-            <div class="zv-creator-preview"><div class="zv-creator-grid-floor"></div><div class="zv-creator-object">✦</div><div class="zv-creator-axis"><i class="axis-y">Y</i><i class="axis-x">X</i><i class="axis-z">Z</i></div></div>
+            <div class="zv-creator-toolbar">
+              <span>VISTA 3D · ORBITAR / ZOOM / PAN</span>
+              <div class="zv-creator-camera-controls">
+                <button type="button" data-preview-view="z" title="Vista frontal">X</button>
+                <button type="button" data-preview-view="x" title="Vista lateral">Y</button>
+                <button type="button" data-preview-view="y" title="Vista superior">Z</button>
+                <button type="button" data-preview-action="reset">RESET</button>
+                <button type="button" data-preview-action="wireframe">WIREFRAME</button>
+                <button type="button" data-preview-action="autorotate">AUTO-ROTAR</button>
+              </div>
+            </div>
+            <div class="zv-creator-preview" id="st-3d-preview">
+              <div class="zv-creator-preview-empty" data-role="preview-empty"><b>Selecciona un .GLB para previsualizar</b></div>
+              <div class="zv-creator-preview-status" id="st-preview-status" role="status" aria-live="polite">Visor listo.</div>
+            </div>
             <div class="zv-creator-import">
-              <label class="zv-input">Modelo GLB<input id="st-asset-file" type="file" accept=".glb,model/gltf-binary" /></label>
-              <label class="zv-input">Miniatura opcional<input id="st-asset-thumbnail" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" /></label>
+              <label>Modelo GLB<input id="st-asset-file" type="file" accept=".glb,model/gltf-binary" /></label>
+              <button type="button" class="zv-preview-capture" data-preview-action="capture">📸 TOMAR FOTO PARA TIENDA</button>
+              <label>
+                <img class="zv-preview-thumb" id="st-thumbnail-preview" alt="Vista previa de miniatura" hidden />
+                <span>Miniatura opcional</span>
+                <input id="st-asset-thumbnail" type="file" accept="image/png,image/jpeg,.png,.jpg,.jpeg" />
+              </label>
             </div>
           </section>
 
@@ -3050,8 +3223,13 @@ export class ZavotageMenuUI {
             <label>Categoría obligatoria<select class="zv-select" id="st-asset-category" required><option value="">Selecciona categoría</option>${ASSET_CATEGORIES.map((category) => `<option value="${category}">${category}</option>`).join('')}</select></label>
             <label>Tipo de publicación<select class="zv-select" id="st-asset-edition" required><option value="">Selecciona tipo</option><option value="normal">Normal</option><option value="limited">Limited Edition</option></select></label>
             <div class="zv-upload-fee" id="st-upload-fee" role="status">Selecciona tipo para calcular el costo de subida.</div>
+            <div class="zv-copy-control" id="st-limited-copies" hidden>
+              <label for="st-copies-slider">Copias a la venta (3–1000)<input id="st-copies-slider" type="range" min="3" max="1000" value="10" /></label>
+              <input id="st-copies-number" type="number" min="3" max="1000" step="1" value="10" aria-label="Número de copias Limited Edition" />
+            </div>
             <label>Visibilidad obligatoria<select class="zv-select" id="st-asset-visibility" required><option value="">Selecciona visibilidad</option><option value="public">Público</option><option value="private">Privado</option></select></label>
             <label>Precio de venta ($ZAVE)<input class="zv-input" id="st-asset-price" type="number" min="0" step="1" value="0" required /></label>
+            <div class="zv-sale-fee" id="st-sale-fee" role="status">Precio: 0 $ZAVE · Fee Zavotage 3% (0) · Recibes: 0 $ZAVE</div>
             <div class="zv-studio-form-error" id="st-publish-error"></div>
             <button type="button" class="zv-btn-gold" id="st-publish-btn">PUBLICAR MODELO</button>
             <button type="button" class="zv-btn-ghost" id="st-server-publish">Publicar Servidor</button>
@@ -3068,6 +3246,11 @@ export class ZavotageMenuUI {
       </div>
     `;
 
+    this.studioPreview = new ZavotageStudioPreview();
+    this.studioPreview.mount(
+      this.studioModal.querySelector('#st-3d-preview') as HTMLDivElement,
+      this.studioModal.querySelector('#st-preview-status') as HTMLDivElement,
+    );
     this.studioModal.querySelector('#zv-close-studio')?.addEventListener('click', () => this.closeStudio());
     this.studioModal.querySelector('#zv-open-model-editor')?.addEventListener('click', () => {
       void this.openModelEditor();
@@ -3076,37 +3259,103 @@ export class ZavotageMenuUI {
     this.studioModal.querySelector('#st-asset-file')?.addEventListener('change', (event) => {
       const input = event.target as HTMLInputElement;
       const file = input.files?.[0];
+      input.value = '';
       if (!file) return;
       if (!file.name.toLowerCase().endsWith('.glb')) {
         const errorSlot = this.studioModal.querySelector('#st-publish-error') as HTMLDivElement;
         errorSlot.textContent = 'Selecciona un archivo terminado en .glb.';
-        input.value = '';
-        this.selectedAssetFile = undefined;
         return;
       }
+      const previousFile = this.selectedAssetFile;
       this.selectedAssetFile = file;
       const nameInput = this.studioModal.querySelector('#st-asset-name') as HTMLInputElement;
       if (!nameInput.value.trim()) nameInput.value = file.name.replace(/\.glb$/i, '').replace(/[-_]/g, ' ');
+      void this.studioPreview?.loadFile(file).then(() => {
+        this.cameraThumbnailFile = undefined;
+        this.cameraThumbnailDataUrl = '';
+        if (!this.selectedAssetThumbnail) this.setThumbnailPreview();
+      }).catch((error: unknown) => {
+        if (this.selectedAssetFile === file) this.selectedAssetFile = previousFile;
+        const status = this.studioModal.querySelector<HTMLElement>('#st-preview-status');
+        if (status) status.textContent = error instanceof Error ? error.message : 'No se pudo cargar el GLB.';
+        console.error('No se pudo mostrar el GLB en el visor de publicación.', error);
+      });
     });
     this.studioModal.querySelector('#st-asset-thumbnail')?.addEventListener('change', (event) => {
       const input = event.target as HTMLInputElement;
       const file = input.files?.[0];
       if (!file) {
         this.selectedAssetThumbnail = undefined;
+        this.setThumbnailPreview(undefined, this.cameraThumbnailDataUrl);
         return;
       }
       if (!['image/png', 'image/jpeg'].includes(file.type)) {
         input.value = '';
         this.selectedAssetThumbnail = undefined;
+        this.setThumbnailPreview(undefined, this.cameraThumbnailDataUrl);
         (this.studioModal.querySelector('#st-publish-error') as HTMLDivElement).textContent = 'La miniatura debe ser PNG o JPG.';
         return;
       }
       this.selectedAssetThumbnail = file;
+      this.setThumbnailPreview(file);
+    });
+    this.studioModal.querySelector('[data-preview-action="capture"]')?.addEventListener('click', () => {
+      const button = this.studioModal.querySelector<HTMLButtonElement>('[data-preview-action="capture"]');
+      if (!button) return;
+      button.disabled = true;
+      void (async () => {
+        const dataUrl = this.studioPreview?.captureThumbnail();
+        if (!dataUrl) throw new Error('El visor 3D no está disponible.');
+        this.cameraThumbnailFile = await this.thumbnailFileFromDataUrl(dataUrl);
+        this.cameraThumbnailDataUrl = dataUrl;
+        if (!this.selectedAssetThumbnail) this.setThumbnailPreview(undefined, dataUrl);
+        const status = this.studioModal.querySelector<HTMLElement>('#st-preview-status');
+        if (status) status.textContent = 'Miniatura WebP capturada desde la cámara.';
+      })().catch((error: unknown) => {
+        console.error('No se pudo tomar la miniatura del visor 3D.', error);
+        const status = this.studioModal.querySelector<HTMLElement>('#st-preview-status');
+        if (status) status.textContent = error instanceof Error ? error.message : 'No se pudo tomar la miniatura.';
+      }).finally(() => {
+        button.disabled = false;
+      });
     });
 
+    this.studioModal.querySelectorAll<HTMLButtonElement>('[data-preview-view]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const view = button.dataset.previewView;
+        if (view === 'x' || view === 'y' || view === 'z') this.studioPreview?.setCameraView(view);
+      });
+    });
+    this.studioModal.querySelectorAll<HTMLButtonElement>('[data-preview-action]').forEach((button) => {
+      button.addEventListener('click', () => {
+        if (button.dataset.previewAction === 'reset') this.studioPreview?.resetCamera();
+        if (button.dataset.previewAction === 'wireframe') {
+          button.classList.toggle('active', this.studioPreview?.toggleWireframe() ?? false);
+        }
+        if (button.dataset.previewAction === 'autorotate') {
+          button.classList.toggle('active', this.studioPreview?.toggleAutoRotate() ?? false);
+        }
+      });
+    });
+
+    const updateSaleFee = (): void => {
+      const priceInput = this.studioModal.querySelector<HTMLInputElement>('#st-asset-price');
+      const saleFee = this.studioModal.querySelector<HTMLDivElement>('#st-sale-fee');
+      if (!priceInput || !saleFee) return;
+      const price = Number(priceInput.value);
+      if (!Number.isSafeInteger(price) || price < 0) {
+        saleFee.textContent = 'Ingresa un precio entero válido para calcular el fee.';
+        return;
+      }
+      const fee = Math.floor(price * 0.03);
+      saleFee.textContent = `Precio: ${price} $ZAVE · Fee Zavotage 3% (${fee}) · Recibes: ${price - fee} $ZAVE`;
+    };
+    this.studioModal.querySelector('#st-asset-price')?.addEventListener('input', updateSaleFee);
     this.studioModal.querySelector('#st-asset-edition')?.addEventListener('change', (event) => {
       const edition = (event.target as HTMLSelectElement).value;
       const feeDisplay = this.studioModal.querySelector('#st-upload-fee') as HTMLDivElement;
+      const copiesControl = this.studioModal.querySelector<HTMLDivElement>('#st-limited-copies');
+      if (copiesControl) copiesControl.hidden = edition !== 'limited';
       if (edition !== 'normal' && edition !== 'limited') {
         feeDisplay.textContent = 'Selecciona tipo para calcular el costo de subida.';
         return;
@@ -3114,6 +3363,16 @@ export class ZavotageMenuUI {
       const isLimited = edition === 'limited';
       const fee = isLimited ? 250 : 50;
       feeDisplay.innerHTML = `Costo de subida: <b>$ZAVE ${fee}</b>${isLimited ? ' · tarifa especial Limited Edition' : ''}`;
+    });
+    const copiesSlider = this.studioModal.querySelector<HTMLInputElement>('#st-copies-slider');
+    const copiesNumber = this.studioModal.querySelector<HTMLInputElement>('#st-copies-number');
+    copiesSlider?.addEventListener('input', () => {
+      if (copiesNumber) copiesNumber.value = copiesSlider.value;
+    });
+    copiesNumber?.addEventListener('input', () => {
+      if (copiesSlider && Number(copiesNumber.value) >= 3 && Number(copiesNumber.value) <= 1000) {
+        copiesSlider.value = copiesNumber.value;
+      }
     });
 
     this.studioModal.querySelectorAll('[data-category]').forEach((button) => {
@@ -3159,34 +3418,40 @@ export class ZavotageMenuUI {
       const price = Number((this.studioModal.querySelector('#st-asset-price') as HTMLInputElement).value);
       const isLimitedEdition = edition === 'limited';
       const uploadFee = isLimitedEdition ? 250 : 50;
+      const copyCountValue = (this.studioModal.querySelector('#st-copies-number') as HTMLInputElement).value;
+      const totalCopies = isLimitedEdition ? Number(copyCountValue) : null;
 
       if (!this.selectedAssetFile) { errorSlot.textContent = 'Selecciona un archivo .GLB para publicar.'; return; }
       if (!title) { errorSlot.textContent = 'El título es obligatorio.'; return; }
       if (!category) { errorSlot.textContent = 'Selecciona una categoría obligatoria.'; return; }
       if (edition !== 'normal' && edition !== 'limited') { errorSlot.textContent = 'Selecciona Normal o Limited Edition.'; return; }
+      if (isLimitedEdition && (!Number.isSafeInteger(totalCopies) || Number(totalCopies) < 3 || Number(totalCopies) > 1000)) {
+        errorSlot.textContent = 'Limited Edition requiere entre 3 y 1000 copias.';
+        return;
+      }
       if (!visibility) { errorSlot.textContent = 'Selecciona visibilidad pública o privada.'; return; }
-      if (!Number.isFinite(price) || price < 0) { errorSlot.textContent = 'El precio debe ser igual o mayor que cero.'; return; }
-      if (uploadFee > this.stats.szave) { errorSlot.textContent = 'Saldo ZAVE insuficiente para pagar la subida.'; return; }
+      if (!Number.isSafeInteger(price) || price < 0) { errorSlot.textContent = 'El precio debe ser un entero igual o mayor que cero.'; return; }
 
       const confirmed = window.confirm(
-        `Publicar "${title}" como ${isLimitedEdition ? 'Limited Edition' : 'Normal'} con visibilidad ${visibility === 'public' ? 'Pública' : 'Privada'}.\n\nCosto de subida: $ZAVE ${uploadFee}.\n¿Confirmas la publicación?`,
+        `Publicar "${title}" como ${isLimitedEdition ? 'Limited Edition' : 'Normal'} con visibilidad ${visibility === 'public' ? 'Pública' : 'Privada'}.\n${isLimitedEdition ? `Copias a la venta: ${totalCopies}.\n` : ''}\nCosto de subida: $ZAVE ${uploadFee}.\n¿Confirmas la publicación?`,
       );
       if (!confirmed) return;
 
       errorSlot.textContent = '';
       publishBtn.textContent = 'SUBIENDO…';
       publishBtn.disabled = true;
-      void publishAsset({
-        file: this.selectedAssetFile,
-        thumbnail: this.selectedAssetThumbnail,
+      const modelFile = this.selectedAssetFile;
+      void this.getPublishThumbnail().then((thumbnail) => publishAsset({
+        file: modelFile,
+        thumbnail,
         ownerUsername: this.stats.username,
         title,
         category,
         isLimitedEdition,
+        totalCopies,
         visibility,
         price,
-      }).then((asset) => {
-        this.stats.szave -= uploadFee;
+      })).then((asset) => {
         this.selectedAssetFile = undefined;
         this.selectedAssetThumbnail = undefined;
         this.publicAssetsLoaded = false;
@@ -3256,6 +3521,9 @@ export class ZavotageMenuUI {
     try {
       const { ZavotageModelEditor } = await import('../studio/ZavotageModelEditor');
       this.modelEditor?.dispose();
+      this.studioPreview?.dispose();
+      this.studioPreview = undefined;
+      this.clearThumbnailPreviewObjectUrl();
       this.modelEditor = new ZavotageModelEditor();
       this.modelEditor.mount(this.studioModal, () => {
         this.modelEditor?.dispose();
