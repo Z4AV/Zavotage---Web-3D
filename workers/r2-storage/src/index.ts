@@ -47,7 +47,7 @@ function allowedOrigin(request: Request, env: Env): string {
   const origin = request.headers.get('Origin');
   if (!origin) return '*';
   return env.ALLOWED_ORIGINS.split(',').map((value) => value.trim()).includes(origin)
-    ? origin
+    ? '*'
     : 'null';
 }
 
@@ -58,7 +58,7 @@ function jsonResponse(request: Request, env: Env, status: number, body: Record<s
       'Content-Type': 'application/json',
       'Access-Control-Allow-Origin': allowedOrigin(request, env),
       'Access-Control-Allow-Headers': 'Authorization, Content-Type',
-      'Access-Control-Allow-Methods': 'GET, POST, DELETE, OPTIONS',
+      'Access-Control-Allow-Methods': 'GET, POST, PUT, DELETE, OPTIONS',
       'Access-Control-Max-Age': '86400',
       Vary: 'Origin',
     },

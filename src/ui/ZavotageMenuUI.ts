@@ -1693,8 +1693,10 @@ export class ZavotageMenuUI {
 
   private updateWalletDisplay(): void {
     const value = this.walletBalance === null ? '—' : this.walletBalance.toLocaleString();
-    this.root.querySelectorAll<HTMLElement>('.zv-wallet-balance').forEach((element) => {
-      element.textContent = value;
+    [this.root, this.studioModal].forEach((container) => {
+      container.querySelectorAll<HTMLElement>('.zv-wallet-balance').forEach((element) => {
+        element.textContent = value;
+      });
     });
     const status = this.root.querySelector<HTMLElement>('.zv-wallet-status');
     if (status) status.textContent = this.walletError;
@@ -3303,7 +3305,7 @@ export class ZavotageMenuUI {
           </section>
         </main>
 
-        <footer class="zv-creator-footer"><span>ZAVOTAGE CREATOR ENGINE</span><span>Piezas ${blueprints.length} · Vendidas ${this.studio.getSalesCount()} · Regaladas ${this.studio.getGiftedCount()} · $ZAVE ${this.studio.getSalesCount() * 250}</span></footer>
+        <footer class="zv-creator-footer"><span>ZAVOTAGE CREATOR ENGINE</span><span class="zv-wallet-balance">${this.walletBalance === null ? '—' : this.walletBalance.toLocaleString()} $ZAVE</span></footer>
         <div id="st-toast-slot"></div>
       </div>
     `;

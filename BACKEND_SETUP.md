@@ -31,15 +31,15 @@ Authentication and profile writes run from the web app, while Firestore rules en
 
 Worlds are stored at `worlds/{worldId}` with `worldId`, `ownerUid`, `ownerUsername`, `title`, `description`, `category`, `imageUrl`, `isPublic`, `models`, `floorColor`, `wallColor`, `lighting`, `visits`, `visitsToday`, `lastVisitReset`, and `createdAt`. Categories are `Social`, `Música`, `Roleplay`, and `Exploración`. Each model entry uses a `glbUrl` (or `url`) and optional `position`, `rotationY`, and `scale`.
 
-The rules allow public reads and restrict world creation, content edits, and deletion to the owner. Signed-in visitors have a narrow exception to increment `visits` and `visitsToday` by exactly one so the client can count room entries without Cloud Functions. The `zav-neo-mi-cuarto` sample is seeded by the client when its matching `zav.neo` owner is signed in; otherwise Explore displays it as a local preview when Firestore has no public worlds or is unavailable.
+The rules allow public reads and restrict world creation, content edits, and deletion to the owner. Signed-in visitors have a narrow exception to increment `visits` and `visitsToday` by exactly one so the client can count room entries without Cloud Functions. Explore reads worlds from Firestore and shows an empty state when no public worlds are available.
 
 ## Publishing 3D assets with Cloudflare R2
 
 Firebase Storage requires the Blaze plan. Model files and optional PNG/JPG thumbnails are therefore stored in a private Cloudflare R2 bucket; asset metadata remains in Firestore at `assets/{assetId}`. This setup uses a Cloudflare Worker, not Firebase Cloud Functions. Public assets are readable by anyone, private assets only by their owner, and Firestore rules validate the selected category, visibility, edition, and its mandatory upload fee (50 $ZAVE for Normal, 250 $ZAVE for Limited Edition).
 
 1. Create a private R2 bucket and a scoped R2 API token with object read/write/delete access for that bucket.
-2. Configure the bucket's CORS policy to allow the app's local and production origins, `PUT`, and the `Content-Type` request header. The browser uploads directly to short-lived signed URLs returned by the Worker.
-3. Set `VITE_R2_PUBLIC_URL` in `.env.local` to the deployed Worker URL (for example `https://zavotage-r2-storage.<account>.workers.dev`).
+2. Configure the bucket's CORS policy to allow the app's local and production origins, `PUT`, and the `Content-Type` request header. The browser uploads directly to short-lived signed URLs returned by the Worker; this PUT is handled by R2, not by the Worker.
+3. Set `VITE_R2_PUBLIC_URL` in `.env.local` to the deployed Worker URL (for example `https://zavotage-r2-worker.<account>.workers.dev`).
 4. In `workers/r2-storage/wrangler.toml`, set `R2_ACCOUNT_ID`, `R2_BUCKET_NAME`, `FIREBASE_PROJECT_ID`, `FIREBASE_API_KEY`, and `ALLOWED_ORIGINS` for the deployment. Set the R2 credentials as Worker secrets; never add them to the client environment:
 
    ```sh

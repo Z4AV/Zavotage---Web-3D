@@ -2,6 +2,8 @@ import { firebaseAuth } from './firebase';
 
 const R2_PUBLIC_URL = import.meta.env.VITE_R2_PUBLIC_URL as string | undefined;
 
+console.info('[ZAVOTAGE R2] VITE_R2_PUBLIC_URL:', R2_PUBLIC_URL ?? 'undefined');
+
 export interface R2Upload {
   assetId: string;
   key: string;
@@ -10,9 +12,13 @@ export interface R2Upload {
 
 function getWorkerUrl(path: string): string {
   if (!R2_PUBLIC_URL) {
-    throw new Error('Configura VITE_R2_PUBLIC_URL con la URL del Worker de Cloudflare R2.');
+    throw new Error('Falta VITE_R2_PUBLIC_URL, haz Redeploy en Vercel.');
   }
   return new URL(path, `${R2_PUBLIC_URL.replace(/\/+$/, '')}/`).toString();
+}
+
+function fetchErrorDetails(error: unknown): string {
+  return error instanceof Error ? `${error.name}: ${error.message}` : String(error);
 }
 
 export function isR2ThumbnailUrl(value: string, assetId: string): boolean {
@@ -58,23 +64,43 @@ async function uploadToR2(
   }
   const headers = new Headers(await getAuthHeaders());
   headers.set('Content-Type', 'application/json');
-  const ticketResponse = await fetch(getWorkerUrl(`/upload-url/${assetId}`), {
-    method: 'POST',
-    headers,
-    body: JSON.stringify({ fileName, contentType, size: file.size }),
-  });
+  const workerUrl = getWorkerUrl(`/upload-url/${assetId}`);
+  let ticketResponse: Response;
+  try {
+    ticketResponse = await fetch(workerUrl, {
+      method: 'POST',
+      headers,
+      body: JSON.stringify({ fileName, contentType, size: file.size }),
+    });
+  } catch (error) {
+    console.error('Falló la solicitud de URL firmada al Worker R2.', { workerUrl, error });
+    throw new Error(
+      `No se pudo contactar al Worker R2 (${fetchErrorDetails(error)}). Verifica su CORS para https://zavotage-web3d.vercel.app.`,
+    );
+  }
   const ticket = await readJson(ticketResponse);
   if (typeof ticket.uploadUrl !== 'string' || typeof ticket.key !== 'string') {
     throw new Error('El Worker de R2 no devolvió una URL de carga válida.');
   }
 
-  const uploadResponse = await fetch(ticket.uploadUrl, {
-    method: 'PUT',
-    headers: { 'Content-Type': contentType },
-    body: file,
-  });
+  let uploadResponse: Response;
+  try {
+    uploadResponse = await fetch(ticket.uploadUrl, {
+      method: 'PUT',
+      headers: { 'Content-Type': contentType },
+      body: file,
+    });
+  } catch (error) {
+    const uploadOrigin = new URL(ticket.uploadUrl).origin;
+    console.error('Falló el PUT directo a R2.', { uploadOrigin, key: ticket.key, error });
+    throw new Error(
+      `No se pudo subir ${fileName} a R2 (${fetchErrorDetails(error)}). Posible CORS o error de red en ${uploadOrigin}; si CORS bloquea la respuesta, el navegador no expone el status HTTP. Verifica el CORS del bucket R2 para https://zavotage-web3d.vercel.app con PUT y Content-Type.`,
+    );
+  }
   if (!uploadResponse.ok) {
-    throw new Error(`R2 rechazó la carga de ${fileName} (HTTP ${uploadResponse.status}).`);
+    throw new Error(
+      `R2 rechazó la carga de ${fileName}: HTTP ${uploadResponse.status} ${uploadResponse.statusText}.`,
+    );
   }
   return ticket.key;
 }

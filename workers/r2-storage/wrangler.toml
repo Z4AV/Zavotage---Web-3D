@@ -1,4 +1,4 @@
-name = "zavotage-r2-storage"
+name = "zavotage-r2-worker"
 main = "src/index.ts"
 compatibility_date = "2026-12-01"
 compatibility_flags = ["nodejs_compat"]
@@ -8,4 +8,4 @@ R2_ACCOUNT_ID = ""
 R2_BUCKET_NAME = ""
 FIREBASE_PROJECT_ID = ""
 FIREBASE_API_KEY = ""
-ALLOWED_ORIGINS = "http://localhost:5173"
+ALLOWED_ORIGINS = "http://localhost:5173,https://zavotage-web3d.vercel.app"
