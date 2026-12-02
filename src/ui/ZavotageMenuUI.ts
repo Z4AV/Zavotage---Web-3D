@@ -74,7 +74,6 @@ export class ZavotageMenuUI {
   private selectedAssetFile?: File;
   private selectedAssetThumbnail?: File;
   private cameraThumbnailFile?: File;
-  private cameraThumbnailDataUrl = '';
   private thumbnailPreviewObjectUrl = '';
   private crews: Crew[] = DEMO_CREWS.map((crew) => ({ ...crew }));
   private rewards: RewardItem[] = DEMO_REWARDS.map((reward) => ({ ...reward }));
@@ -892,6 +891,7 @@ export class ZavotageMenuUI {
       .zv-product-name { margin-top:8px; font-weight:900; letter-spacing:0; }.zv-product-price { color:var(--zav-gold-light); font-size:18px; font-weight:900; margin:5px 0; }.zv-product-actions { display:grid; grid-template-columns:1fr 1fr 1fr; gap:5px; }.zv-product-actions button { font-size:9px; padding:7px 4px; }
       .zv-assets-section { margin-top:16px; }.zv-assets-section-title { color:var(--zav-gold-light); font-size:12px; letter-spacing:.6px; }.zv-assets-category { margin-top:12px; }.zv-assets-category h4 { margin:0 0 7px; color:var(--zav-gold); font-size:11px; }.zv-assets-grid { display:grid; grid-template-columns:repeat(auto-fill,minmax(175px,1fr)); gap:9px; }.zv-public-asset-card { min-width:0; position:relative; overflow:hidden; padding:9px; border:1px solid rgba(212,175,55,.3); border-radius:9px; background:#111; }.zv-public-asset-thumbnail { display:grid; height:90px; place-items:center; overflow:hidden; border-radius:6px; background:#080808; color:var(--zav-gold); font-size:32px; }.zv-public-asset-thumbnail img { width:100%; height:100%; object-fit:cover; }.zv-public-asset-details strong,.zv-public-asset-details span,.zv-public-asset-details b { display:block; overflow:hidden; margin-top:5px; text-overflow:ellipsis; white-space:nowrap; }.zv-public-asset-details strong { font-size:11px; }.zv-public-asset-details span { color:var(--zav-bone-dim); font-size:9px; }.zv-public-asset-details b { color:var(--zav-gold-light); font-size:11px; }      .zv-limited-edition-badge { position:absolute; top:14px; left:14px; padding:4px 6px; border-radius:4px; background:var(--zav-gold); color:#080808; font-size:8px; font-weight:900; letter-spacing:.3px; }.zv-public-asset-link { display:block; width:100%; margin-top:8px; padding:7px; border:1px solid var(--zav-gold); border-radius:6px; background:transparent; color:var(--zav-gold-light); cursor:pointer; font-family:inherit; font-size:9px; text-align:center; text-decoration:none; }.zv-assets-empty { color:var(--zav-bone-dim); font-size:10px; }
       .zv-creator-import label { display:grid; gap:6px; color:var(--zav-bone-dim); font-size:10px; }.zv-creator-import input[type="file"] { width:100%; padding:8px; color:var(--zav-bone-dim); font-size:10px; }.zv-upload-fee { padding:10px; border:1px solid rgba(212,175,55,.4); border-radius:8px; color:var(--zav-bone-dim); font-size:11px; }.zv-upload-fee b { color:var(--zav-gold-light); font-size:13px; }
+      .zv-file-picker{display:grid;gap:5px;color:var(--zav-bone-dim);font-size:10px}.zv-asset-file-name{overflow:hidden;color:var(--zav-gold-light);font-size:9px;text-overflow:ellipsis;white-space:nowrap}.zv-select-model{min-height:32px;padding:5px 8px;border:1px solid rgba(212,175,55,.45);border-radius:5px;background:#111;color:var(--zav-gold-light);font-size:9px;font-weight:800;cursor:pointer}
       .zv-copy-control{display:grid;grid-template-columns:1fr 72px;gap:7px;align-items:center;padding:8px;border:1px solid rgba(212,175,55,.25);border-radius:7px;color:var(--zav-bone-dim);font-size:10px}.zv-copy-control[hidden]{display:none}.zv-copy-control input{min-width:0}.zv-sale-fee{color:var(--zav-bone-dim);font-size:10px;line-height:1.5}.zv-sale-fee strong{color:var(--zav-gold-light)}.zv-asset-stock{display:block;color:var(--zav-gold-light);font-size:9px;margin-top:5px}.zv-asset-breakdown{display:block;color:var(--zav-bone-dim);font-size:9px;white-space:normal!important}.zv-public-asset-link.zv-buy-asset{background:var(--zav-gold);color:#080808;font-weight:800}.zv-public-asset-link:disabled{opacity:.5;cursor:not-allowed}.zv-copy-thumbnail{width:64px;height:48px;object-fit:cover;border-radius:4px;margin:0 10px 6px 0;float:left}
       .zv-shop-modal,.zv-gift-modal { position:fixed; inset:0; z-index:120; display:flex; align-items:center; justify-content:center; background:rgba(0,0,0,.75); }.zv-shop-modal-box,.zv-gift-modal-box { width:min(480px,92vw); background:#0a0a0a; border:1px solid #D4AF37; border-radius:14px; padding:18px; }.zv-cart-drawer { position:fixed; right:0; top:0; bottom:0; z-index:130; width:min(380px,92vw); background:#0a0a0a; border-left:1px solid #D4AF37; padding:16px; overflow-y:auto; }.zv-cart-row { display:flex; justify-content:space-between; align-items:center; gap:8px; border-bottom:1px solid rgba(212,175,55,.25); padding:10px 0; }
 
@@ -3114,13 +3114,13 @@ export class ZavotageMenuUI {
     const modal = document.createElement('div'); modal.className = 'zv-shop-modal'; modal.innerHTML = `<div class="zv-shop-modal-box" style="text-align:center"><div class="zv-studio-title">${title}</div><div style="margin:12px 0;color:var(--zav-bone-dim)">${message}</div><button type="button" class="zv-btn-gold" id="zv-success-close">Aceptar</button></div>`; modal.querySelector('#zv-success-close')?.addEventListener('click', () => modal.remove()); document.body.appendChild(modal);
   }
 
-  private setThumbnailPreview(file?: File, dataUrl = ''): void {
+  private setThumbnailPreview(file?: File): void {
     const image = this.studioModal.querySelector<HTMLImageElement>('#st-thumbnail-preview');
     if (!image) return;
     this.clearThumbnailPreviewObjectUrl();
-    const source = file ? URL.createObjectURL(file) : dataUrl;
-    if (file) this.thumbnailPreviewObjectUrl = source;
-    image.hidden = !source;
+    const source = file ? URL.createObjectURL(file) : '';
+    this.thumbnailPreviewObjectUrl = source;
+    image.hidden = !file;
     image.src = source;
   }
 
@@ -3130,23 +3130,26 @@ export class ZavotageMenuUI {
     this.thumbnailPreviewObjectUrl = '';
   }
 
-  private async thumbnailFileFromDataUrl(dataUrl: string): Promise<File> {
-    const response = await fetch(dataUrl);
-    const blob = await response.blob();
+  private thumbnailFileFromBlob(blob: Blob): File {
     if (blob.type !== 'image/webp' || blob.size === 0) {
       throw new Error('La cámara del visor no generó una miniatura WebP válida.');
     }
     return new File([blob], `zavotage-thumbnail-${crypto.randomUUID()}.webp`, { type: 'image/webp' });
   }
 
+  private async captureThumbnailFile(): Promise<File> {
+    const blob = await this.studioPreview?.captureThumbnail();
+    if (!blob) throw new Error('El visor 3D no está disponible.');
+    const file = this.thumbnailFileFromBlob(blob);
+    this.cameraThumbnailFile = file;
+    return file;
+  }
+
   private async getPublishThumbnail(): Promise<File> {
     if (this.selectedAssetThumbnail) return this.selectedAssetThumbnail;
     if (this.cameraThumbnailFile) return this.cameraThumbnailFile;
-    const dataUrl = this.studioPreview?.captureThumbnail();
-    if (!dataUrl) throw new Error('No se pudo capturar una miniatura para el modelo.');
-    this.cameraThumbnailDataUrl = dataUrl;
-    this.cameraThumbnailFile = await this.thumbnailFileFromDataUrl(dataUrl);
-    this.setThumbnailPreview(undefined, dataUrl);
+    this.cameraThumbnailFile = await this.captureThumbnailFile();
+    this.setThumbnailPreview(this.cameraThumbnailFile);
     return this.cameraThumbnailFile;
   }
 
@@ -3157,7 +3160,6 @@ export class ZavotageMenuUI {
     this.selectedAssetFile = undefined;
     this.selectedAssetThumbnail = undefined;
     this.cameraThumbnailFile = undefined;
-    this.cameraThumbnailDataUrl = '';
     const blueprints = this.studio.getBlueprints();
     const inventory = this.studio.getInventory();
 
@@ -3207,7 +3209,12 @@ export class ZavotageMenuUI {
               <div class="zv-creator-preview-status" id="st-preview-status" role="status" aria-live="polite">Visor listo.</div>
             </div>
             <div class="zv-creator-import">
-              <label>Modelo GLB<input id="st-asset-file" type="file" accept=".glb,model/gltf-binary" /></label>
+              <div class="zv-file-picker">
+                <span>Modelo GLB</span>
+                <span id="st-asset-file-name" class="zv-asset-file-name">Sin archivo seleccionado</span>
+                <button type="button" class="zv-select-model" id="st-select-glb">SELECCIONAR .GLB</button>
+                <input id="st-asset-file" type="file" accept=".glb,model/gltf-binary" aria-label="Seleccionar modelo GLB" hidden />
+              </div>
               <button type="button" class="zv-preview-capture" data-preview-action="capture">📸 TOMAR FOTO PARA TIENDA</button>
               <label>
                 <img class="zv-preview-thumb" id="st-thumbnail-preview" alt="Vista previa de miniatura" hidden />
@@ -3256,6 +3263,9 @@ export class ZavotageMenuUI {
       void this.openModelEditor();
     });
 
+    this.studioModal.querySelector('#st-select-glb')?.addEventListener('click', () => {
+      this.studioModal.querySelector<HTMLInputElement>('#st-asset-file')?.click();
+    });
     this.studioModal.querySelector('#st-asset-file')?.addEventListener('change', (event) => {
       const input = event.target as HTMLInputElement;
       const file = input.files?.[0];
@@ -3268,14 +3278,20 @@ export class ZavotageMenuUI {
       }
       const previousFile = this.selectedAssetFile;
       this.selectedAssetFile = file;
+      const fileName = this.studioModal.querySelector<HTMLElement>('#st-asset-file-name');
+      if (fileName) fileName.textContent = `Cargando ${file.name}…`;
       const nameInput = this.studioModal.querySelector('#st-asset-name') as HTMLInputElement;
       if (!nameInput.value.trim()) nameInput.value = file.name.replace(/\.glb$/i, '').replace(/[-_]/g, ' ');
       void this.studioPreview?.loadFile(file).then(() => {
+        if (this.selectedAssetFile !== file) return;
+        if (fileName) fileName.textContent = file.name;
         this.cameraThumbnailFile = undefined;
-        this.cameraThumbnailDataUrl = '';
         if (!this.selectedAssetThumbnail) this.setThumbnailPreview();
       }).catch((error: unknown) => {
-        if (this.selectedAssetFile === file) this.selectedAssetFile = previousFile;
+        if (this.selectedAssetFile === file) {
+          this.selectedAssetFile = previousFile;
+          if (fileName) fileName.textContent = previousFile?.name ?? 'Sin archivo seleccionado';
+        }
         const status = this.studioModal.querySelector<HTMLElement>('#st-preview-status');
         if (status) status.textContent = error instanceof Error ? error.message : 'No se pudo cargar el GLB.';
         console.error('No se pudo mostrar el GLB en el visor de publicación.', error);
@@ -3286,13 +3302,13 @@ export class ZavotageMenuUI {
       const file = input.files?.[0];
       if (!file) {
         this.selectedAssetThumbnail = undefined;
-        this.setThumbnailPreview(undefined, this.cameraThumbnailDataUrl);
+        this.setThumbnailPreview(this.cameraThumbnailFile);
         return;
       }
       if (!['image/png', 'image/jpeg'].includes(file.type)) {
         input.value = '';
         this.selectedAssetThumbnail = undefined;
-        this.setThumbnailPreview(undefined, this.cameraThumbnailDataUrl);
+        this.setThumbnailPreview(this.cameraThumbnailFile);
         (this.studioModal.querySelector('#st-publish-error') as HTMLDivElement).textContent = 'La miniatura debe ser PNG o JPG.';
         return;
       }
@@ -3304,11 +3320,8 @@ export class ZavotageMenuUI {
       if (!button) return;
       button.disabled = true;
       void (async () => {
-        const dataUrl = this.studioPreview?.captureThumbnail();
-        if (!dataUrl) throw new Error('El visor 3D no está disponible.');
-        this.cameraThumbnailFile = await this.thumbnailFileFromDataUrl(dataUrl);
-        this.cameraThumbnailDataUrl = dataUrl;
-        if (!this.selectedAssetThumbnail) this.setThumbnailPreview(undefined, dataUrl);
+        const thumbnail = await this.captureThumbnailFile();
+        if (!this.selectedAssetThumbnail) this.setThumbnailPreview(thumbnail);
         const status = this.studioModal.querySelector<HTMLElement>('#st-preview-status');
         if (status) status.textContent = 'Miniatura WebP capturada desde la cámara.';
       })().catch((error: unknown) => {

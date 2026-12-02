@@ -159,17 +159,32 @@ export class ZavotageStudioPreview {
     return this.controls.autoRotate;
   }
 
-  public captureThumbnail(): string {
+  public async captureThumbnail(): Promise<Blob> {
     if (!this.model || !this.renderer || !this.camera) {
       throw new Error('Carga un modelo antes de tomar la foto para tienda.');
     }
     this.controls?.update();
-    this.renderer.render(this.scene, this.camera);
-    const image = this.renderer.domElement.toDataURL('image/webp', 0.85);
-    if (!image.startsWith('data:image/webp')) {
-      throw new Error('El navegador no pudo capturar la miniatura en formato WebP.');
+    const canvas = this.renderer.domElement;
+    let webpError: unknown;
+    try {
+      return await this.renderAndCapture('image/webp', 0.85);
+    } catch (error) {
+      webpError = error;
+      console.warn('La captura WebP directa falló; intentando conversión desde PNG.', error);
     }
-    return image;
+
+    let pngError: unknown;
+    try {
+      const png = await this.renderAndCapture('image/png');
+      return await this.convertPngToWebP(png, canvas.width, canvas.height);
+    } catch (error) {
+      pngError = error;
+    }
+
+    console.error('Fallaron la captura WebP directa y el fallback PNG.', { webpError, pngError });
+    throw new Error(
+      `No se pudo capturar la miniatura. WebP: ${this.errorMessage(webpError)}. PNG/fallback: ${this.errorMessage(pngError)}.`,
+    );
   }
 
   public dispose(): void {
@@ -195,6 +210,54 @@ export class ZavotageStudioPreview {
     this.renderer.setSize(width, height, false);
     this.camera.aspect = width / height;
     this.camera.updateProjectionMatrix();
+  }
+
+  private canvasToBlob(canvas: HTMLCanvasElement, type: string, quality?: number): Promise<Blob> {
+    return new Promise((resolve, reject) => {
+      try {
+        canvas.toBlob((blob) => {
+          if (!blob) {
+            reject(new Error(`canvas.toBlob devolvió null para ${type}.`));
+            return;
+          }
+          if (blob.type !== type) {
+            reject(new Error(`Se solicitó ${type}, pero el navegador devolvió ${blob.type || 'un tipo vacío'}.`));
+            return;
+          }
+          resolve(blob);
+        }, type, quality);
+      } catch (error) {
+        reject(error);
+      }
+    });
+  }
+
+  private renderAndCapture(type: string, quality?: number): Promise<Blob> {
+    if (!this.renderer || !this.camera) throw new Error('El renderer 3D no está disponible.');
+    const canvas = this.renderer.domElement;
+    this.renderer.render(this.scene, this.camera);
+    return this.canvasToBlob(canvas, type, quality);
+  }
+
+  private async convertPngToWebP(png: Blob, width: number, height: number): Promise<Blob> {
+    const bitmap = await createImageBitmap(png);
+    const canvas = document.createElement('canvas');
+    canvas.width = width;
+    canvas.height = height;
+    try {
+      const context = canvas.getContext('2d', { alpha: false });
+      if (!context) throw new Error('No se pudo crear el contexto 2D para convertir el PNG a WebP.');
+      context.drawImage(bitmap, 0, 0, width, height);
+      return await this.canvasToBlob(canvas, 'image/webp', 0.85);
+    } finally {
+      bitmap.close();
+      canvas.width = 0;
+      canvas.height = 0;
+    }
+  }
+
+  private errorMessage(error: unknown): string {
+    return error instanceof Error ? error.message : String(error);
   }
 
   private removeModel(): void {
