@@ -1,7 +1,5 @@
 import * as THREE from 'three';
 import { AssetLoader } from '../core/AssetLoader';
-import { DEMO_WORLD, DEMO_WORLD_ID } from '../data/demoWorld';
-import type { World } from '../services/worlds';
 
 export class WorldScenePage {
   private readonly loader = new AssetLoader();
@@ -63,34 +61,7 @@ export class WorldScenePage {
 
     try {
       const { getPublicWorld } = await import('../services/worlds');
-      let world: World | null;
-      let previewNotice = '';
-      if (worldId === DEMO_WORLD_ID) {
-        let timeoutId = 0;
-        try {
-          const result = await Promise.race([
-            getPublicWorld(worldId).then((fetchedWorld) => ({ world: fetchedWorld, isPreview: false })),
-            new Promise<{ world: World; isPreview: true }>((resolve) => {
-              timeoutId = window.setTimeout(
-                () => resolve({ world: { ...DEMO_WORLD, models: [] }, isPreview: true }),
-                3000,
-              );
-            }),
-          ]);
-          world = result.world;
-          if (result.isPreview) {
-            previewNotice = 'Vista previa local: Firestore no respondió y los cambios no se guardarán.';
-          }
-        } catch (error) {
-          console.error('No se pudo consultar Firestore; se abre la vista previa del mundo de prueba.', error);
-          world = { ...DEMO_WORLD, models: [] };
-          previewNotice = 'Vista previa local: Firestore no respondió y los cambios no se guardarán.';
-        } finally {
-          window.clearTimeout(timeoutId);
-        }
-      } else {
-        world = await getPublicWorld(worldId);
-      }
+      const world = await getPublicWorld(worldId);
       if (!world) {
         status.textContent = 'Este mundo no existe';
         return;
@@ -162,12 +133,6 @@ export class WorldScenePage {
       meta.className = 'zv-world-info-meta';
       meta.textContent = `${world.category} · Creado por @${world.ownerUsername}`;
       info.replaceChildren(title, description, meta);
-      if (previewNotice) {
-        const notice = document.createElement('p');
-        notice.className = 'zv-world-info-meta';
-        notice.textContent = previewNotice;
-        info.appendChild(notice);
-      }
 
       status.hidden = true;
       if (modelErrors.length) {

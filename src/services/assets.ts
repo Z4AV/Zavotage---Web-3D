@@ -4,6 +4,7 @@ import {
   getDoc,
   getDocs,
   increment,
+  onSnapshot,
   query,
   runTransaction,
   serverTimestamp,
@@ -173,6 +174,52 @@ export async function getWalletBalance(uid: string): Promise<number> {
     throw new Error('No existe una wallet migrada para esta cuenta. Solicita la migración manual de tu saldo ZAVE.');
   }
   return walletBalance(snapshot.data(), uid);
+}
+
+export async function ensureWalletExists(uid: string): Promise<void> {
+  if (!firebaseDb) throw new Error('Firestore no está configurado.');
+  if (firebaseAuth?.currentUser?.uid !== uid) {
+    throw new Error('Solo el usuario autenticado puede inicializar su wallet.');
+  }
+
+  const walletRef = doc(firebaseDb, 'wallets', uid);
+  await runTransaction(firebaseDb, async (transaction) => {
+    const snapshot = await transaction.get(walletRef);
+    if (snapshot.exists()) {
+      walletBalance(snapshot.data(), uid);
+      return;
+    }
+
+    transaction.set(walletRef, {
+      balance: 0,
+      updatedAt: serverTimestamp(),
+      lastTransactionId: '',
+      lastTransactionType: '',
+    });
+  });
+}
+
+export function subscribeToWalletBalance(
+  uid: string,
+  onBalance: (balance: number) => void,
+  onError: (error: Error) => void,
+): () => void {
+  if (!firebaseDb) throw new Error('Firestore no está configurado.');
+  if (firebaseAuth?.currentUser?.uid !== uid) {
+    throw new Error('Solo el usuario autenticado puede consultar su wallet.');
+  }
+
+  return onSnapshot(doc(firebaseDb, 'wallets', uid), (snapshot) => {
+    if (!snapshot.exists()) {
+      onError(new Error(`No existe la wallet del usuario "${uid}".`));
+      return;
+    }
+    try {
+      onBalance(walletBalance(snapshot.data(), uid));
+    } catch (error) {
+      onError(error instanceof Error ? error : new Error('La wallet contiene un saldo inválido.'));
+    }
+  }, onError);
 }
 
 export async function publishAsset(input: PublishAssetInput): Promise<StudioAsset> {

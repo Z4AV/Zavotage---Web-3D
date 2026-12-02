@@ -1,4 +1,3 @@
-import { DEMO_WORLD } from '../data/demoWorld';
 import { getPublicAssets, type AssetCategory, type StudioAsset } from '../services/assets';
 import { getGLBUrl, isR2ThumbnailUrl } from '../services/r2Storage';
 import type { PublicProfile, World, WorldCategory } from '../services/worlds';
@@ -170,7 +169,7 @@ export class ZavotageExploreFeed {
       worldService = await import('../services/worlds');
     } catch (error) {
       console.error('No se pudo iniciar el servicio de mundos.', error);
-      this.notice = 'No se pudo conectar con los mundos de Firestore. Se muestra el mundo de prueba.';
+      this.notice = 'No se pudo conectar con los mundos de Firestore.';
       this.loaded = true;
       this.loading = false;
       this.renderData();
@@ -178,15 +177,7 @@ export class ZavotageExploreFeed {
     }
 
     const [worldResult, peopleResult] = await Promise.allSettled([
-      (async () => {
-        try {
-          await worldService.seedDemoWorldForOwner();
-        } catch (error) {
-          console.error('No se pudo crear el mundo de prueba en Firestore.', error);
-          this.notice = 'No se pudo guardar el mundo de prueba. Se muestra una vista previa local.';
-        }
-        return worldService.getPublicWorlds();
-      })(),
+      worldService.getPublicWorlds(),
       worldService.getPublicProfiles(),
     ]);
 
@@ -194,7 +185,7 @@ export class ZavotageExploreFeed {
       this.worlds = worldResult.value;
     } else {
       console.error('No se pudieron cargar los mundos públicos.', worldResult.reason);
-      this.notice = 'No se pudieron cargar los mundos de Firestore. Se muestra el mundo de prueba.';
+      this.notice = 'No se pudieron cargar los mundos de Firestore.';
     }
 
     if (peopleResult.status === 'fulfilled') {
@@ -217,12 +208,11 @@ export class ZavotageExploreFeed {
       this.status.textContent = this.notice;
       this.status.hidden = !this.notice;
     }
-    const worlds = this.worlds.length ? this.worlds : [DEMO_WORLD];
-    this.renderHero(worlds[0]);
+    this.renderHero(this.worlds[0] ?? null);
     this.renderFilters();
     this.renderWorldCards();
-    this.renderPeople(worlds);
-    this.renderActivity(worlds);
+    this.renderPeople(this.worlds);
+    this.renderActivity(this.worlds);
   }
 
   private async loadAssets(): Promise<void> {
@@ -340,14 +330,21 @@ export class ZavotageExploreFeed {
     });
   }
 
-  private renderHero(world: World): void {
+  private renderHero(world: World | null): void {
     if (!this.hero) return;
     this.hero.replaceChildren();
+    if (!world) {
+      const empty = document.createElement('div');
+      empty.className = 'zv-explore-empty';
+      empty.textContent = 'Todavía no hay mundos públicos para destacar.';
+      this.hero.appendChild(empty);
+      return;
+    }
     const image = document.createElement('img');
     image.className = 'zv-explore-hero-image';
-    image.src = world.imageUrl || DEMO_WORLD.imageUrl;
+    image.src = world.imageUrl;
     image.alt = '';
-    image.onerror = () => { image.src = DEMO_WORLD.imageUrl; };
+    image.onerror = () => { image.remove(); };
 
     const content = document.createElement('div');
     content.className = 'zv-explore-hero-content';
@@ -380,7 +377,7 @@ export class ZavotageExploreFeed {
 
   private renderWorldCards(): void {
     if (!this.worldGrid) return;
-    const worlds = (this.worlds.length ? this.worlds : [DEMO_WORLD]).filter((world) => {
+    const worlds = this.worlds.filter((world) => {
       const matchesCategory = this.filter === 'Para ti' || world.category === this.filter;
       const searchable = `${world.title} ${world.description} ${world.ownerUsername} ${world.category}`.toLocaleLowerCase();
       return matchesCategory && searchable.includes(this.search);
@@ -399,10 +396,10 @@ export class ZavotageExploreFeed {
       card.className = 'zv-world-card';
       const image = document.createElement('img');
       image.className = 'zv-world-image';
-      image.src = world.imageUrl || DEMO_WORLD.imageUrl;
+      image.src = world.imageUrl;
       image.alt = `Imagen de ${world.title}`;
       image.loading = 'lazy';
-      image.onerror = () => { image.src = DEMO_WORLD.imageUrl; };
+      image.onerror = () => { image.remove(); };
       const body = document.createElement('div');
       body.className = 'zv-world-card-body';
       const title = document.createElement('h4');
@@ -490,10 +487,8 @@ export class ZavotageExploreFeed {
     const originalText = button.textContent ?? 'Entrar';
     button.textContent = 'Abriendo...';
     try {
-      if (!world.isDemo) {
-        const worldService = await import('../services/worlds');
-        await worldService.recordWorldVisit(world.worldId);
-      }
+      const worldService = await import('../services/worlds');
+      await worldService.recordWorldVisit(world.worldId);
       this.onOpenWorld(world.worldId);
     } catch (error) {
       console.error(`No se pudo registrar la visita al mundo "${world.worldId}".`, error);

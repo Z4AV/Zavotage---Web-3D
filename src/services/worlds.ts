@@ -2,19 +2,14 @@ import {
   collection,
   documentId,
   doc,
-  getDoc,
   getDocs,
   limit,
   query,
   runTransaction,
-  serverTimestamp,
-  setDoc,
   where,
   type Timestamp,
 } from 'firebase/firestore';
-import { DEMO_WORLD, DEMO_WORLD_ID } from '../data/demoWorld';
-import { firebaseAuth, firebaseDb } from './firebase';
-export { DEMO_WORLD, DEMO_WORLD_ID } from '../data/demoWorld';
+import { firebaseDb } from './firebase';
 
 export type WorldCategory = 'Social' | 'Música' | 'Roleplay' | 'Exploración';
 export type WorldDate = Timestamp | Date | string;
@@ -43,7 +38,6 @@ export interface World {
   visitsToday: number;
   lastVisitReset: WorldDate;
   createdAt: WorldDate;
-  isDemo?: boolean;
 }
 
 export interface PublicProfile {
@@ -155,10 +149,7 @@ export async function getPublicProfiles(): Promise<PublicProfile[]> {
 }
 
 export async function getPublicWorld(worldId: string): Promise<World | null> {
-  if (!firebaseDb) {
-    if (worldId === DEMO_WORLD_ID) return { ...DEMO_WORLD, models: [] };
-    throw new Error('Firestore no está configurado.');
-  }
+  if (!firebaseDb) throw new Error('Firestore no está configurado.');
   const snapshot = await getDocs(query(
     collection(firebaseDb, 'worlds'),
     where(documentId(), '==', worldId),
@@ -166,9 +157,7 @@ export async function getPublicWorld(worldId: string): Promise<World | null> {
     limit(1),
   ));
   const worldSnapshot = snapshot.docs[0];
-  if (!worldSnapshot) {
-    return worldId === DEMO_WORLD_ID ? { ...DEMO_WORLD, models: [] } : null;
-  }
+  if (!worldSnapshot) return null;
   const world = parseWorld(worldSnapshot.id, worldSnapshot.data());
   return world.isPublic ? world : null;
 }
@@ -188,37 +177,4 @@ export async function recordWorldVisit(worldId: string): Promise<void> {
       visitsToday: visitsToday + 1,
     });
   });
-}
-
-export async function seedDemoWorldForOwner(): Promise<boolean> {
-  if (!firebaseDb || !firebaseAuth?.currentUser) return false;
-  const ownerUid = firebaseAuth.currentUser.uid;
-  const profileSnapshot = await getDoc(doc(firebaseDb, 'publicProfiles', ownerUid));
-  if (!profileSnapshot.exists() || profileSnapshot.data().username !== DEMO_WORLD.ownerUsername) {
-    return false;
-  }
-
-  const worldRef = doc(firebaseDb, 'worlds', DEMO_WORLD_ID);
-  const existingWorld = await getDoc(worldRef);
-  if (existingWorld.exists()) return false;
-
-  await setDoc(worldRef, {
-    worldId: DEMO_WORLD.worldId,
-    ownerUid,
-    ownerUsername: DEMO_WORLD.ownerUsername,
-    title: DEMO_WORLD.title,
-    description: DEMO_WORLD.description,
-    category: DEMO_WORLD.category,
-    imageUrl: DEMO_WORLD.imageUrl,
-    isPublic: DEMO_WORLD.isPublic,
-    models: DEMO_WORLD.models,
-    floorColor: DEMO_WORLD.floorColor,
-    wallColor: DEMO_WORLD.wallColor,
-    lighting: DEMO_WORLD.lighting,
-    visits: DEMO_WORLD.visits,
-    visitsToday: DEMO_WORLD.visitsToday,
-    createdAt: serverTimestamp(),
-    lastVisitReset: serverTimestamp(),
-  });
-  return true;
 }

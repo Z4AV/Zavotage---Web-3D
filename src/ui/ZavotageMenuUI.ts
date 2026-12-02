@@ -10,11 +10,13 @@ import { isFirebaseConfigured } from '../services/firebaseConfig';
 import { formatSerial } from '../data/StudioItem';
 import {
   ASSET_CATEGORIES,
+  ensureWalletExists,
   getOwnedAssetCopies,
   getOwnerAssets,
   getPublicAssets,
   purchaseAsset,
   publishAsset,
+  subscribeToWalletBalance,
   type AssetCategory,
   type AssetCopy,
   type AssetVisibility,
@@ -90,6 +92,9 @@ export class ZavotageMenuUI {
   private customization: CharacterCustomization;
   private studio: ZavotageStudioEngine;
   private stats: PlayerHudStats;
+  private walletBalance: number | null = null;
+  private walletError = '';
+  private unsubscribeWallet?: () => void;
   private onServerChanged?: (serverId: string) => void;
 
   private centerContainer!: HTMLDivElement;
@@ -120,7 +125,7 @@ export class ZavotageMenuUI {
       level: 14,
       xp: 6397,
       xpGoal: 14000,
-      szave: 9793325,
+      szave: 0,
       cash: 16310000,
       gold: 182000,
       job: 'DESEMPLEADO',
@@ -1654,7 +1659,51 @@ export class ZavotageMenuUI {
     };
     this.authOverlay.style.display = 'none';
     this.buildLayout();
+    this.connectWallet(userId);
     this.onMenuVisibility?.(true, this.previewContainer, this.stats.handle);
+  }
+
+  private connectWallet(uid: string): void {
+    this.unsubscribeWallet?.();
+    this.unsubscribeWallet = undefined;
+    this.walletBalance = null;
+    this.walletError = '';
+    this.stats.szave = 0;
+    this.updateWalletDisplay();
+
+    void ensureWalletExists(uid).then(() => {
+      if (this.currentUserId !== uid) return;
+      this.unsubscribeWallet = subscribeToWalletBalance(uid, (balance) => {
+        if (this.currentUserId !== uid) return;
+        this.walletBalance = balance;
+        this.walletError = '';
+        this.stats.szave = balance;
+        this.updateWalletDisplay();
+      }, (error) => {
+        if (this.currentUserId !== uid) return;
+        console.error(`No se pudo observar la wallet "${uid}".`, error);
+        this.setWalletError();
+      });
+    }).catch((error: unknown) => {
+      if (this.currentUserId !== uid) return;
+      console.error(`No se pudo inicializar la wallet "${uid}".`, error);
+      this.setWalletError();
+    });
+  }
+
+  private updateWalletDisplay(): void {
+    const value = this.walletBalance === null ? '—' : this.walletBalance.toLocaleString();
+    this.root.querySelectorAll<HTMLElement>('.zv-wallet-balance').forEach((element) => {
+      element.textContent = value;
+    });
+    const status = this.root.querySelector<HTMLElement>('.zv-wallet-status');
+    if (status) status.textContent = this.walletError;
+  }
+
+  private setWalletError(): void {
+    this.walletBalance = null;
+    this.walletError = 'Wallet no disponible';
+    this.updateWalletDisplay();
   }
 
   private async signOutFromProfile(): Promise<void> {
@@ -1668,9 +1717,14 @@ export class ZavotageMenuUI {
     await signOut(auth);
     this.onMenuVisibility?.(false, this.previewContainer, signedOutHandle);
 
+    this.unsubscribeWallet?.();
+    this.unsubscribeWallet = undefined;
+    this.walletBalance = null;
+    this.walletError = '';
     this.currentUserId = '';
     this.stats.username = 'AV';
     this.stats.handle = '@AV';
+    this.stats.szave = 0;
     this.miPerfilPlayer = { ...DEMO_MIPERFIL_PLAYER };
     this.miPerfilPosts = DEMO_MIPERFIL_POSTS.map((post) => ({ ...post }));
     this.miPerfilTab = 'FEED';
@@ -1742,7 +1796,8 @@ export class ZavotageMenuUI {
       <div class="zv-top-right">
         <div class="zv-pill">
           <div class="zv-pill-label">SZAVE</div>
-          <div class="zv-pill-val">${this.stats.szave.toLocaleString()}</div>
+          <div class="zv-pill-val zv-wallet-balance">${this.walletBalance === null ? '—' : this.walletBalance.toLocaleString()}</div>
+          <div class="zv-wallet-status" role="status" style="font-size:8px;color:#ff9b8a;">${this.walletError}</div>
         </div>
         <div class="zv-pill">
           <div class="zv-pill-label">CASH</div>
@@ -2030,7 +2085,7 @@ export class ZavotageMenuUI {
       <div class="zv-stats-grid">
         <div class="zv-stat-card">
           <div class="zv-pill-label">SZAVE</div>
-          <div class="zv-pill-val">${this.stats.szave.toLocaleString()}</div>
+          <div class="zv-pill-val zv-wallet-balance">${this.walletBalance === null ? '—' : this.walletBalance.toLocaleString()}</div>
         </div>
         <div class="zv-stat-card">
           <div class="zv-pill-label">CASH</div>
