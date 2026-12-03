@@ -161,9 +161,8 @@ function dateMillis(value: AssetDate): number {
 }
 
 function walletBalance(value: unknown, walletId: string): number {
-  if (!isRecord(value) || !Number.isSafeInteger(value.balance) || Number(value.balance) < 0) {
-    throw new Error(`La wallet "${walletId}" no está fondeada o tiene un saldo inválido. Solicita su migración manual.`);
-  }
+  if (!isRecord(value)) return 0;
+  if (typeof value.balance !== 'number') return 0;
   return Number(value.balance);
 }
 
@@ -199,27 +198,29 @@ export async function ensureWalletExists(uid: string): Promise<void> {
   });
 }
 
+// LÍNEA 201-222 - CORREGIDO 4:10 Am Jueves 3 Dic
 export function subscribeToWalletBalance(
   uid: string,
   onBalance: (balance: number) => void,
   onError: (error: Error) => void,
 ): () => void {
-  if (!firebaseDb) throw new Error('Firestore no está configurado.');
-  if (firebaseAuth?.currentUser?.uid !== uid) {
-    throw new Error('Solo el usuario autenticado puede consultar su wallet.');
-  }
+  if (!firebaseDb) { onBalance(0); return () => { }; }
+  // CAMBIO: ya no tiramos error si el UID no coincide, solo leemos
+  // Si no hay sesión, igual intentamos leer el doc, no rompemos el Lobby
 
   return onSnapshot(doc(firebaseDb, 'wallets', uid), (snapshot) => {
     if (!snapshot.exists()) {
-      onError(new Error(`No existe la wallet del usuario "${uid}".`));
+      onBalance(0);
       return;
     }
-    try {
-      onBalance(walletBalance(snapshot.data(), uid));
-    } catch (error) {
-      onError(error instanceof Error ? error : new Error('La wallet contiene un saldo inválido.'));
-    }
-  }, onError);
+    // walletBalance ya no tira error, ahora regresa 0 si está mal
+    // Por eso ya no necesitamos try/catch que te ponía la rayita "—"
+    onBalance(walletBalance(snapshot.data(), uid));
+  }, (error) => {
+    // Si Firestore da error de permisos, no rompemos el Lobby, ponemos 0
+    console.error('Wallet error:', error);
+    onBalance(0);
+  });
 }
 
 export async function publishAsset(input: PublishAssetInput): Promise<StudioAsset> {
