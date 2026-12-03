@@ -21,8 +21,8 @@ export class MapBuilder {
         url: string,
         onProgress?: (percent: number) => void
     ): Promise<void> {
-        const mapObject = await loader.cloneModel(url);
         await loader.loadGLB(url, onProgress);
+        const mapObject = await loader.cloneModel(url);
 
         this.root.clear();
         this.groundMeshes.length = 0;

@@ -1,10 +1,12 @@
 import * as THREE from 'three';
 import { WebIO } from '@gltf-transform/core';
 import { EXTTextureWebP } from '@gltf-transform/extensions';
-import { dedup, prune, textureCompress } from '@gltf-transform/functions';
+import { dedup, meshopt, prune, textureCompress } from '@gltf-transform/functions';
+import { MeshoptEncoder } from 'meshoptimizer';
 import { GLTFExporter } from 'three/examples/jsm/exporters/GLTFExporter.js';
 import { GLTFLoader } from 'three/examples/jsm/loaders/GLTFLoader.js';
 import { OrbitControls } from 'three/examples/jsm/controls/OrbitControls.js';
+import { Sky } from 'three/examples/jsm/objects/Sky.js';
 import { TransformControls } from 'three/examples/jsm/controls/TransformControls.js';
 
 type TransformMode = 'translate' | 'rotate' | 'scale';
@@ -32,6 +34,21 @@ export class ZavotageModelEditor {
   private orbit!: OrbitControls;
   private transform!: TransformControls;
   private resizeObserver!: ResizeObserver;
+  private sky?: Sky;
+  private keyLight?: THREE.DirectionalLight;
+  private envMapRenderTarget?: THREE.WebGLRenderTarget;
+  private sculptActive = false;
+  private smoothActive = false;
+  private isSculpting = false;
+  private handleCanvasPointerDown?: (event: PointerEvent) => void;
+  private handleWindowPointerMove?: (event: PointerEvent) => void;
+  private handleWindowPointerUp?: () => void;
+  private sculptRadius = 1.25;
+  private sculptStrength = 0.06;
+  private sculptRadiusInput?: HTMLInputElement;
+  private sculptRadiusOutput?: HTMLOutputElement;
+  private sculptStrengthInput?: HTMLInputElement;
+  private sculptStrengthOutput?: HTMLOutputElement;
   private modelRoot?: THREE.Object3D;
   private modelSizeBytes = 0;
   private selectedMesh?: THREE.Mesh;
@@ -71,12 +88,17 @@ export class ZavotageModelEditor {
           </section>
         </aside>
         <section class="zv-model-viewport">
-          <div class="zv-model-toolbar">
+ <div class="zv-model-toolbar">
             <span>VISTA 3D <i>·</i> ORBITAR / ZOOM</span>
             <div class="zv-model-modes">
-              <button type="button" data-mode="translate" title="Mover">MOVER</button>
+              <button type="button" data-time="morning" title="Luz de mañana">MAÑANA</button>
+              <button type="button" data-time="noon" title="Luz de mediodía">MEDiodía</button>
+              <button type="button" data-time="sunset" title="Luz de atardecer">ATARDECER</button>
+           <button type="button" data-mode="translate" title="Mover">MOVER</button>
               <button type="button" data-mode="rotate" title="Girar">GIRAR</button>
-              <button type="button" data-mode="scale" title="Escalar">ESCALAR</button>
+             <button type="button" data-mode="scale" title="Escalar">ESCALAR</button>
+              <button type="button" data-mode="sculpt" title="Esculpir relieve en malla seleccionada">ESCULPIR</button>
+              <button type="button" data-mode="smooth" title="Suavizar relieve en malla seleccionada">SUAVIZAR</button>
             </div>
           </div>
           <div class="zv-model-canvas" data-role="canvas">
@@ -94,13 +116,22 @@ export class ZavotageModelEditor {
           </section>
           <section>
             <h2>HERRAMIENTAS</h2>
-            <div class="zv-model-tools">
+        <div class="zv-model-tools">
               <button type="button" data-mode="translate">↔ Mover</button>
               <button type="button" data-mode="rotate">⟳ Girar</button>
               <button type="button" data-mode="scale">⤢ Escalar</button>
               <button type="button" data-action="duplicate">＋ Duplicar</button>
+            <button type="button" data-action="snap-floor">⤓ Al suelo Y=0</button>
+              <button type="button" data-action="center-xz">⌖ Centrar XZ</button>
+              <button type="button" data-action="create-terrain">⛰ + Terreno</button>
               <button type="button" class="zv-model-danger" data-action="delete">− Eliminar</button>
             </div>
+            <label class="zv-model-field">Radio Brocha <output data-role="sculpt-radius-value">1.25m</output>
+              <input type="range" data-role="sculpt-radius" min="0.25" max="5" step="0.05" value="1.25" />
+            </label>
+            <label class="zv-model-field">Fuerza Brocha <output data-role="sculpt-strength-value">0.06</output>
+              <input type="range" data-role="sculpt-strength" min="0.01" max="0.25" step="0.01" value="0.06" />
+            </label>
           </section>
           <section>
             <h2>MATERIAL</h2>
@@ -147,12 +178,37 @@ export class ZavotageModelEditor {
   public dispose(): void {
     if (this.disposed) return;
     this.disposed = true;
+    this.sculptActive = false;
+    this.smoothActive = false;
+    this.isSculpting = false;
+    if (this.handleCanvasPointerDown) {
+      this.renderer?.domElement.removeEventListener('pointerdown', this.handleCanvasPointerDown);
+      this.handleCanvasPointerDown = undefined;
+    }
+    if (this.handleWindowPointerMove) {
+      window.removeEventListener('pointermove', this.handleWindowPointerMove);
+      this.handleWindowPointerMove = undefined;
+    }
+    if (this.handleWindowPointerUp) {
+      window.removeEventListener('pointerup', this.handleWindowPointerUp);
+      this.handleWindowPointerUp = undefined;
+    }
     this.resizeObserver?.disconnect();
     this.orbit?.dispose();
     this.transform?.dispose();
     this.renderer?.setAnimationLoop(null);
     this.renderer?.dispose();
     this.disposeObject(this.modelRoot);
+    if (this.sky) {
+      this.sky.geometry.dispose();
+      (this.sky.material as THREE.Material).dispose();
+      this.sky = undefined;
+    }
+    if (this.envMapRenderTarget) {
+      this.envMapRenderTarget.dispose();
+      this.envMapRenderTarget = undefined;
+      this.scene.environment = null;
+    }
     this.scene.clear();
     this.root?.replaceChildren();
   }
@@ -170,7 +226,31 @@ export class ZavotageModelEditor {
       if (file) void this.importFile(file);
     });
     this.root.querySelector('[data-action="duplicate"]')?.addEventListener('click', () => this.duplicateSelection());
+    this.root.querySelector('[data-action="snap-floor"]')?.addEventListener('click', () => this.snapSelectionToFloor());
+    this.root.querySelector('[data-action="center-xz"]')?.addEventListener('click', () => this.centerSelectionXZ());
+    this.root.querySelector('[data-action="create-terrain"]')?.addEventListener('click', () => this.createTerrainPlane());
     this.root.querySelector('[data-action="delete"]')?.addEventListener('click', () => this.deleteSelection());
+
+    this.sculptRadiusInput = this.root.querySelector<HTMLInputElement>('[data-role="sculpt-radius"]') ?? undefined;
+    this.sculptRadiusOutput = this.root.querySelector<HTMLOutputElement>('[data-role="sculpt-radius-value"]') ?? undefined;
+    this.sculptStrengthInput = this.root.querySelector<HTMLInputElement>('[data-role="sculpt-strength"]') ?? undefined;
+    this.sculptStrengthOutput = this.root.querySelector<HTMLOutputElement>('[data-role="sculpt-strength-value"]') ?? undefined;
+
+    this.sculptRadiusInput?.addEventListener('input', () => {
+      if (!this.sculptRadiusInput) return;
+      this.sculptRadius = Number(this.sculptRadiusInput.value);
+      if (this.sculptRadiusOutput) {
+        this.sculptRadiusOutput.textContent = `${this.sculptRadius.toFixed(2)}m`;
+      }
+    });
+
+    this.sculptStrengthInput?.addEventListener('input', () => {
+      if (!this.sculptStrengthInput) return;
+      this.sculptStrength = Number(this.sculptStrengthInput.value);
+      if (this.sculptStrengthOutput) {
+        this.sculptStrengthOutput.textContent = this.sculptStrength.toFixed(2);
+      }
+    });
     this.root.querySelector('[data-action="optimize"]')?.addEventListener('click', () => void this.optimizeModel());
     this.root.querySelector('[data-action="export"]')?.addEventListener('click', () => void this.exportModel());
     this.root.querySelector('[data-action="texture"]')?.addEventListener('click', () => this.textureInput.click());
@@ -225,24 +305,82 @@ export class ZavotageModelEditor {
     });
     this.canvasHost.addEventListener('pointerup', (event) => this.selectFromViewport(event));
     this.root.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((button) => {
-      button.addEventListener('click', () => this.setTransformMode(button.dataset.mode as TransformMode));
+      button.addEventListener('click', () =>
+        this.setTransformMode(button.dataset.mode as TransformMode | 'sculpt')
+      );
+    });
+    this.handleCanvasPointerDown = (event: PointerEvent) => {
+      if (!this.sculptActive && !this.smoothActive) return;
+      const applied = this.sculptActive
+        ? this.sculptAtPointer(event, event.shiftKey)
+        : this.smoothAtPointer(event);
+      if (applied) {
+        this.isSculpting = true;
+      }
+    };
+
+    this.handleWindowPointerMove = (event: PointerEvent) => {
+      if ((!this.sculptActive && !this.smoothActive) || !this.isSculpting) return;
+      if (this.sculptActive) {
+        this.sculptAtPointer(event, event.shiftKey);
+      } else if (this.smoothActive) {
+        this.smoothAtPointer(event);
+      }
+    };
+
+    this.handleWindowPointerUp = () => {
+      if (this.isSculpting) {
+        this.isSculpting = false;
+      }
+    };
+
+    this.renderer?.domElement.addEventListener('pointerdown', this.handleCanvasPointerDown);
+    window.addEventListener('pointermove', this.handleWindowPointerMove);
+    window.addEventListener('pointerup', this.handleWindowPointerUp);
+    this.root.querySelectorAll<HTMLButtonElement>('[data-time]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const preset = button.dataset.time as 'morning' | 'noon' | 'sunset' | undefined;
+        if (preset) this.setTimeOfDay(preset);
+      });
     });
   }
 
   private initializeScene(): void {
     this.scene.background = new THREE.Color('#050505');
+    this.sky = new Sky();
+    this.sky.scale.setScalar(4500);
+    const skyUniforms = this.sky.material.uniforms;
+    skyUniforms['turbidity'].value = 6;
+    skyUniforms['rayleigh'].value = 1.6;
+    skyUniforms['mieCoefficient'].value = 0.005;
+    skyUniforms['mieDirectionalG'].value = 0.82;
+    const sunPhi = THREE.MathUtils.degToRad(90 - 28);
+    const sunTheta = THREE.MathUtils.degToRad(35);
+    const sunDirection = new THREE.Vector3().setFromSphericalCoords(1, sunPhi, sunTheta);
+    skyUniforms['sunPosition'].value.copy(sunDirection);
+    this.scene.add(this.sky);
     this.camera = new THREE.PerspectiveCamera(45, 1, 0.01, 10000);
     this.camera.position.set(4, 3, 5);
     this.renderer = new THREE.WebGLRenderer({ antialias: true, alpha: false, powerPreference: 'high-performance' });
     this.renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
-    this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
+    this.renderer.toneMapping = THREE.AgXToneMapping ?? THREE.ACESFilmicToneMapping;
+    this.renderer.toneMappingExposure = 1.0;
     this.canvasHost.prepend(this.renderer.domElement);
 
     this.scene.add(new THREE.HemisphereLight(0xfff2d1, 0x38332a, 2.2));
-    const keyLight = new THREE.DirectionalLight(0xffffff, 3);
-    keyLight.position.set(5, 8, 6);
-    this.scene.add(keyLight);
+    this.keyLight = new THREE.DirectionalLight(0xffffff, 3);
+    this.keyLight.position.copy(sunDirection).multiplyScalar(25);
+    this.scene.add(this.keyLight);
+    const pmremGenerator = new THREE.PMREMGenerator(this.renderer);
+    const envScene = new THREE.Scene();
+    envScene.add(new THREE.HemisphereLight(0xfff2d1, 0x38332a, 1.5));
+    const envSun = new THREE.DirectionalLight(0xfff4d6, 2.5);
+    envSun.position.copy(sunDirection).multiplyScalar(20);
+    envScene.add(envSun);
+    this.envMapRenderTarget = pmremGenerator.fromScene(envScene, 0.04);
+    this.scene.environment = this.envMapRenderTarget.texture;
+    pmremGenerator.dispose();
     const fillLight = new THREE.DirectionalLight(0xd4af37, 1.4);
     fillLight.position.set(-5, 3, -4);
     this.scene.add(fillLight);
@@ -455,15 +593,240 @@ export class ZavotageModelEditor {
     }
   }
 
-  private setTransformMode(mode: TransformMode): void {
+  private setTransformMode(mode: TransformMode | 'sculpt' | 'smooth'): void {
     if (!this.selectedMesh) {
-      this.setStatus('Selecciona una malla para usar el gizmo.');
+      this.setStatus('Selecciona una malla primero.');
       return;
     }
+
+    if (mode === 'sculpt' || mode === 'smooth') {
+      if (mode === 'sculpt') {
+        this.sculptActive = !this.sculptActive;
+        this.smoothActive = false;
+      } else {
+        this.smoothActive = !this.smoothActive;
+        this.sculptActive = false;
+      }
+
+      const brushEnabled = this.sculptActive || this.smoothActive;
+      this.isSculpting = false;
+      this.transform.enabled = !brushEnabled;
+      this.orbit.enabled = !brushEnabled;
+
+      this.root.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((button) => {
+        const isActive =
+          (this.sculptActive && button.dataset.mode === 'sculpt') ||
+          (this.smoothActive && button.dataset.mode === 'smooth');
+        button.classList.toggle('active', isActive);
+      });
+
+      if (this.sculptActive) {
+        this.setStatus('Brocha ESCULPIR activa: arrastra sobre la malla (Shift para hundir).');
+      } else if (this.smoothActive) {
+        this.setStatus('Brocha SUAVIZAR activa: arrastra sobre el relieve para pulirlo.');
+      } else {
+        this.setStatus('Brocha desactivada.');
+      }
+      return;
+    }
+
+    this.sculptActive = false;
+    this.smoothActive = false;
+    this.isSculpting = false;
+    this.transform.enabled = true;
+    this.orbit.enabled = true;
     this.transform.setMode(mode);
     this.root.querySelectorAll<HTMLButtonElement>('[data-mode]').forEach((button) => {
       button.classList.toggle('active', button.dataset.mode === mode);
     });
+  }
+
+  private smoothAtPointer(event: PointerEvent): boolean {
+    if (!this.smoothActive || !this.selectedMesh || !this.renderer) return false;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+
+    this.pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hits = this.raycaster.intersectObject(this.selectedMesh, false);
+    if (hits.length === 0) return false;
+
+    const hit = hits[0];
+    const geometry = this.selectedMesh.geometry;
+    const posAttr = geometry.getAttribute('position');
+    if (!(posAttr instanceof THREE.BufferAttribute)) return false;
+
+    const localHit = this.selectedMesh.worldToLocal(hit.point.clone());
+    const radiusSq = this.sculptRadius * this.sculptRadius;
+    const neighborRadiusSq = Math.pow(this.sculptRadius * 0.65, 2);
+    const vertex = new THREE.Vector3();
+    const neighbor = new THREE.Vector3();
+    const targetHeights: Array<{ index: number; y: number; weight: number }> = [];
+
+    for (let i = 0; i < posAttr.count; i++) {
+      vertex.fromBufferAttribute(posAttr, i);
+      const distSq = vertex.distanceToSquared(localHit);
+      if (distSq < radiusSq) {
+        let sumY = 0;
+        let count = 0;
+        for (let j = 0; j < posAttr.count; j++) {
+          neighbor.fromBufferAttribute(posAttr, j);
+          if (vertex.distanceToSquared(neighbor) <= neighborRadiusSq) {
+            sumY += neighbor.y;
+            count++;
+          }
+        }
+        if (count > 0) {
+          const avgY = sumY / count;
+          const weight = Math.exp(-distSq / (2 * (this.sculptRadius * 0.45) ** 2));
+          targetHeights.push({ index: i, y: avgY, weight });
+        }
+      }
+    }
+
+    if (targetHeights.length === 0) return false;
+
+    const blendFactor = Math.min(1, this.sculptStrength * 6);
+    for (const entry of targetHeights) {
+      const currentY = posAttr.getY(entry.index);
+      const nextY = THREE.MathUtils.lerp(currentY, currentY + (entry.y - currentY) * blendFactor, entry.weight);
+      posAttr.setY(entry.index, nextY);
+    }
+
+    posAttr.needsUpdate = true;
+    geometry.computeVertexNormals();
+    geometry.computeBoundingSphere();
+    geometry.computeBoundingBox();
+    this.markDirty();
+    this.renderInfo();
+    return true;
+  }
+
+  private sculptAtPointer(event: PointerEvent, invertDirection: boolean): boolean {
+    if (!this.sculptActive || !this.selectedMesh || !this.renderer) return false;
+    const rect = this.renderer.domElement.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) return false;
+
+    this.pointer.x = ((event.clientX - rect.left) / rect.width) * 2 - 1;
+    this.pointer.y = -((event.clientY - rect.top) / rect.height) * 2 + 1;
+
+    this.raycaster.setFromCamera(this.pointer, this.camera);
+    const hits = this.raycaster.intersectObject(this.selectedMesh, false);
+    if (hits.length === 0) return false;
+
+    const hit = hits[0];
+    const geometry = this.selectedMesh.geometry;
+    const posAttr = geometry.getAttribute('position');
+    if (!(posAttr instanceof THREE.BufferAttribute)) return false;
+
+    const localHit = this.selectedMesh.worldToLocal(hit.point.clone());
+    const dir = invertDirection ? -1 : 1;
+    const radiusSq = this.sculptRadius * this.sculptRadius;
+    const vertex = new THREE.Vector3();
+    let modified = false;
+
+    for (let i = 0; i < posAttr.count; i++) {
+      vertex.fromBufferAttribute(posAttr, i);
+      const distSq = vertex.distanceToSquared(localHit);
+      if (distSq < radiusSq) {
+        const weight = Math.exp(-distSq / (2 * (this.sculptRadius * 0.45) ** 2));
+        vertex.y += dir * this.sculptStrength * weight;
+        posAttr.setXYZ(i, vertex.x, vertex.y, vertex.z);
+        modified = true;
+      }
+    }
+
+    if (modified) {
+      posAttr.needsUpdate = true;
+      geometry.computeVertexNormals();
+      geometry.computeBoundingSphere();
+      geometry.computeBoundingBox();
+      this.markDirty();
+      this.renderInfo();
+    }
+
+    return modified;
+  }
+
+  private setTimeOfDay(preset: 'morning' | 'noon' | 'sunset'): void {
+    const configs: Record<'morning' | 'noon' | 'sunset', {
+      elevation: number;
+      azimuth: number;
+      turbidity: number;
+      rayleigh: number;
+      lightColor: number;
+      intensity: number;
+      label: string;
+    }> = {
+      morning: {
+        elevation: 22,
+        azimuth: -45,
+        turbidity: 6,
+        rayleigh: 2.0,
+        lightColor: 0xffe8c2,
+        intensity: 2.8,
+        label: 'Mañana',
+      },
+      noon: {
+        elevation: 62,
+        azimuth: 20,
+        turbidity: 3.5,
+        rayleigh: 1.2,
+        lightColor: 0xffffff,
+        intensity: 3.4,
+        label: 'Mediodía',
+      },
+      sunset: {
+        elevation: 8,
+        azimuth: 115,
+        turbidity: 10,
+        rayleigh: 3.2,
+        lightColor: 0xff9d5c,
+        intensity: 2.6,
+        label: 'Atardecer',
+      },
+    };
+
+    const cfg = configs[preset];
+    const phi = THREE.MathUtils.degToRad(90 - cfg.elevation);
+    const theta = THREE.MathUtils.degToRad(cfg.azimuth);
+    const sunDir = new THREE.Vector3().setFromSphericalCoords(1, phi, theta);
+
+    if (this.sky) {
+      const uniforms = this.sky.material.uniforms;
+      uniforms['turbidity'].value = cfg.turbidity;
+      uniforms['rayleigh'].value = cfg.rayleigh;
+      uniforms['sunPosition'].value.copy(sunDir);
+    }
+
+    if (this.keyLight) {
+      this.keyLight.color.setHex(cfg.lightColor);
+      this.keyLight.intensity = cfg.intensity;
+      this.keyLight.position.copy(sunDir).multiplyScalar(25);
+    }
+
+    if (this.renderer) {
+      if (this.envMapRenderTarget) {
+        this.envMapRenderTarget.dispose();
+        this.envMapRenderTarget = undefined;
+      }
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const envScene = new THREE.Scene();
+      envScene.add(new THREE.HemisphereLight(0xfff2d1, 0x38332a, 1.5));
+      const envSun = new THREE.DirectionalLight(cfg.lightColor, 2.5);
+      envSun.position.copy(sunDir).multiplyScalar(20);
+      envScene.add(envSun);
+      this.envMapRenderTarget = pmrem.fromScene(envScene, 0.04);
+      this.scene.environment = this.envMapRenderTarget.texture;
+      pmrem.dispose();
+    }
+
+    this.root.querySelectorAll<HTMLButtonElement>('[data-time]').forEach((button) => {
+      button.classList.toggle('active', button.dataset.time === preset);
+    });
+    this.setStatus(`Iluminación ajustada a: ${cfg.label}.`);
   }
 
   private duplicateSelection(): void {
@@ -490,6 +853,87 @@ export class ZavotageModelEditor {
     this.renderMaterials();
     this.updateMaterialEditor();
     this.setStatus('Objeto duplicado.');
+  }
+
+  private snapSelectionToFloor(): void {
+    const target = this.selectedMesh ?? this.modelRoot;
+    if (!target) {
+      this.setStatus('Carga o selecciona un objeto para apoyarlo en Y=0.');
+      return;
+    }
+    target.updateWorldMatrix(true, true);
+    const bounds = new THREE.Box3().setFromObject(target);
+    if (bounds.isEmpty()) {
+      this.setStatus('No se pudo calcular la base del objeto.');
+      return;
+    }
+    const deltaY = -bounds.min.y;
+    if (Math.abs(deltaY) < 1e-5) {
+      this.setStatus('El objeto ya está apoyado en Y=0.');
+      return;
+    }
+    target.position.y += deltaY;
+    target.updateWorldMatrix(true, true);
+    this.markDirty();
+    this.renderInfo();
+    this.setStatus('Objeto apoyado exactamente en Y=0.');
+  }
+
+  private centerSelectionXZ(): void {
+    const target = this.selectedMesh ?? this.modelRoot;
+    if (!target) {
+      this.setStatus('Carga o selecciona un objeto para centrarlo en XZ.');
+      return;
+    }
+    target.updateWorldMatrix(true, true);
+    const bounds = new THREE.Box3().setFromObject(target);
+    if (bounds.isEmpty()) {
+      this.setStatus('No se pudo calcular el centro del objeto.');
+      return;
+    }
+    const center = bounds.getCenter(new THREE.Vector3());
+    target.position.x -= center.x;
+    target.position.z -= center.z;
+    target.updateWorldMatrix(true, true);
+    this.markDirty();
+    this.renderInfo();
+    this.setStatus('Objeto centrado en el eje XZ.');
+  }
+
+  private createTerrainPlane(): void {
+    if (!this.modelRoot) {
+      this.modelRoot = new THREE.Group();
+      this.modelRoot.name = 'ZavotageSceneRoot';
+      this.scene.add(this.modelRoot);
+    }
+
+    const geometry = new THREE.PlaneGeometry(20, 20, 64, 64);
+    geometry.rotateX(-Math.PI / 2);
+    geometry.computeVertexNormals();
+
+    const material = new THREE.MeshStandardMaterial({
+      name: 'Terrain_Grass_Mat',
+      color: new THREE.Color('#4f6d3a'),
+      roughness: 0.88,
+      metalness: 0.04,
+      side: THREE.DoubleSide,
+    });
+
+    const terrainMesh = new THREE.Mesh(geometry, material);
+    terrainMesh.name = `Terrain_Mesh_${this.modelRoot.children.length + 1}`;
+    terrainMesh.castShadow = true;
+    terrainMesh.receiveShadow = true;
+
+    this.modelRoot.add(terrainMesh);
+    this.modelRoot.updateMatrixWorld(true);
+    this.selectedMesh = terrainMesh;
+    this.selectedMaterial = material;
+    this.transform.attach(terrainMesh);
+    this.markDirty();
+    this.renderMaterials();
+    this.updateMaterialEditor();
+    this.renderInfo();
+    this.setStatus('Plano de terreno (20x20m, 64x64) creado y seleccionado para esculpir.');
   }
 
   private deleteSelection(): void {
@@ -533,8 +977,14 @@ export class ZavotageModelEditor {
       await this.loadGlb(this.toArrayBuffer(optimized), `${this.modelRoot.name}.glb`);
       this.optimizedBefore = true;
       this.optimizedGlb = optimized;
-      this.renderInfo();
-      this.setStatus(`Modelo optimizado: ${this.formatBytes(source.byteLength)} → ${this.formatBytes(optimized.byteLength)}.`);
+      this.renderInfo(optimized.byteLength);
+      const savedBytes = Math.max(0, source.byteLength - optimized.byteLength);
+      const savedPercent = source.byteLength > 0
+        ? ((savedBytes / source.byteLength) * 100).toFixed(1)
+        : '0.0';
+      this.setStatus(
+        `Modelo optimizado: ${this.formatBytes(source.byteLength)} → ${this.formatBytes(optimized.byteLength)} (-${savedPercent}%).`,
+      );
     } catch (error) {
       console.error('No se pudo optimizar el GLB.', error);
       this.setStatus(`No se pudo optimizar el modelo: ${this.errorMessage(error)}`);
@@ -589,9 +1039,11 @@ export class ZavotageModelEditor {
   private async optimizeGlb(source: Uint8Array): Promise<Uint8Array> {
     const io = new WebIO().registerExtensions([EXTTextureWebP]);
     const document = await io.readBinary(source);
+    await MeshoptEncoder.ready;
     await document.transform(
       prune(),
       dedup(),
+      meshopt({ encoder: MeshoptEncoder }),
       textureCompress({ targetFormat: 'webp', resize: [1024, 1024], quality: 80 }),
     );
     return io.writeBinary(document);
@@ -620,11 +1072,23 @@ export class ZavotageModelEditor {
         });
       });
     });
+    this.modelRoot.updateWorldMatrix(true, true);
+    const bounds = new THREE.Box3().setFromObject(this.modelRoot);
+    const size = bounds.isEmpty() ? null : bounds.getSize(new THREE.Vector3());
+    const drawCalls = this.renderer?.info.render.calls ?? 0;
+
     const rows: Array<[string, string]> = [
       ['Triángulos', triangles.toLocaleString('es-MX')],
       ['Materiales', String(this.materials.size)],
       ['Texturas', String(textures.size)],
+      ['Draw Calls', String(drawCalls)],
     ];
+    if (size) {
+      rows.push([
+        'Dimensiones',
+        `${size.x.toFixed(2)}×${size.y.toFixed(2)}×${size.z.toFixed(2)} m`,
+      ]);
+    }
     const displayedBytes = fileBytes ?? this.modelSizeBytes;
     if (displayedBytes) rows.push(['Tamaño', this.formatBytes(displayedBytes)]);
     this.info.replaceChildren(...rows.map(([label, value]) => {

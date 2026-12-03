@@ -58,6 +58,28 @@ export class AssetLoader {
     }
 
     public clearCache(): void {
+        const geometries = new Set<THREE.BufferGeometry>();
+        const materials = new Set<THREE.Material>();
+        const textures = new Set<THREE.Texture>();
+
+        this.cache.forEach((gltf) => {
+            gltf.scene.traverse((object) => {
+                if (!(object instanceof THREE.Mesh)) return;
+                geometries.add(object.geometry);
+                const mats = Array.isArray(object.material) ? object.material : [object.material];
+                mats.forEach((mat) => {
+                    if (!mat) return;
+                    materials.add(mat);
+                    Object.values(mat).forEach((value) => {
+                        if (value instanceof THREE.Texture) textures.add(value);
+                    });
+                });
+            });
+        });
+
+        textures.forEach((texture) => texture.dispose());
+        materials.forEach((material) => material.dispose());
+        geometries.forEach((geometry) => geometry.dispose());
         this.cache.clear();
     }
 }

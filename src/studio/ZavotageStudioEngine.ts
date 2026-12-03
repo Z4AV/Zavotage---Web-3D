@@ -360,12 +360,22 @@ export class ZavotageStudioEngine {
         return placed;
     }
 
+    
     public async rebuildActiveServerScene(): Promise<void> {
         this.clearSpawnedObjects();
         const server = this.getActiveServer();
+        const batchSize = 4;
 
-        for (const item of server.placedObjects) {
-            await this.spawnSingleObject(item);
+        for (let i = 0; i < server.placedObjects.length; i += batchSize) {
+            const batch = server.placedObjects.slice(i, i + batchSize);
+            const results = await Promise.allSettled(
+                batch.map((item) => this.spawnSingleObject(item))
+            );
+            for (const result of results) {
+                if (result.status === 'rejected') {
+                    console.warn('Error al spawnear objeto en sala:', result.reason);
+                }
+            }
         }
     }
 

@@ -2,32 +2,96 @@ import type { User } from 'firebase/auth';
 import { CharacterCustomization } from '../systems/CharacterCustomization';
 import { ZavotageStudioEngine } from '../studio/ZavotageStudioEngine';
 import type { ZavotageModelEditor } from '../studio/ZavotageModelEditor';
-import { ZavotageStudioPreview } from '../studio/ZavotageStudioPreview';
+import { ZavotageStudioPreview, type PreviewRenderMode } from '../studio/ZavotageStudioPreview';
 import type { SpaceCategory } from '../studio/ZavotageStudioEngine';
 import type { CharacterAppearance } from '../types/game.types';
 import type { StudioItem } from '../data/StudioItem';
 import { isFirebaseConfigured } from '../services/firebaseConfig';
 import { formatSerial } from '../data/StudioItem';
-import {
-  ASSET_CATEGORIES,
-  ensureWalletExists,
-  getOwnedAssetCopies,
-  getOwnerAssets,
-  getPublicAssets,
-  purchaseAsset,
-  publishAsset,
-  subscribeToWalletBalance,
-  type AssetCategory,
-  type AssetCopy,
-  type AssetVisibility,
-  type StudioAsset,
-} from '../services/assets';
 import { getGLBUrl, isR2ThumbnailUrl } from '../services/r2Storage';
 import { ZavotageExploreFeed } from './ZavotageExploreFeed';
 import { renderCrewsPanel, initCrewsPanel, CREWS_CSS, DEMO_CREWS, DEMO_PLAYER, type Crew } from './ZavotageCrewsPanel';
 import { renderRecompensasPanel, RECOMPENSAS_CSS, DEMO_REWARDS, DEMO_PLAYER as DEMO_REWARD_PLAYER, type RewardItem } from './ZavotageRecompensasPanel';
 import { openPasesPanel, PASES_CSS, DEMO_PASES, DEMO_REWARDS as DEMO_PASS_REWARDS, DEMO_PLAYER as DEMO_PASS_PLAYER } from './ZavotagePasesPanel';
 import { renderMiPerfilPanel, initMiPerfilPanel, MIPERFIL_CSS, DEMO_MIPERFIL_PLAYER, DEMO_MIPERFIL_POSTS, type MiPerfilPlayer, type MiPerfilPost } from './ZavotageMiPerfilPanel';
+
+type AssetCategory = string;
+type AssetVisibility = 'public' | 'private';
+
+interface StudioAsset {
+  assetId: string;
+  title: string;
+  category: AssetCategory;
+  visibility: AssetVisibility;
+  isLimitedEdition: boolean;
+  soldCopies: number;
+  totalCopies: number | null;
+  uploadFee: number;
+  thumbnailUrl: string;
+  ownerUsername: string;
+  ownerUid: string;
+  price: number;
+  remainingCopies?: number;
+  soldOut?: boolean;
+}
+
+interface AssetCopy {
+  assetId: string;
+  thumbnailUrl: string;
+  title: string;
+  serialNumber: number;
+  totalCopies: number | null;
+}
+
+const ASSET_CATEGORIES = ['Avatar/Ropa', 'Mueble', 'Estructura', 'Iluminación'] as const;
+
+interface AssetsService {
+  ensureWalletExists(uid: string): Promise<void>;
+  getOwnedAssetCopies(uid: string): Promise<AssetCopy[]>;
+  getOwnerAssets(uid: string): Promise<StudioAsset[]>;
+  getPublicAssets(): Promise<StudioAsset[]>;
+  purchaseAsset(assetId: string): Promise<{ price: number; fee: number; serialNumber: number }>;
+  publishAsset(input: {
+    file: File;
+    thumbnail: File;
+    ownerUsername: string;
+    title: string;
+    category: AssetCategory;
+    isLimitedEdition: boolean;
+    totalCopies: number | null;
+    visibility: AssetVisibility;
+    price: number;
+  }): Promise<StudioAsset>;
+  subscribeToWalletBalance(uid: string, onBalance: (balance: number) => void, onError: (error: unknown) => void): () => void;
+}
+
+let assetsServicePromise: Promise<AssetsService> | undefined;
+const loadAssetsService = (): Promise<AssetsService> => {
+  assetsServicePromise ??= import(/* @vite-ignore */ new URL('../services/assets.ts', import.meta.url).href)
+    .then((service) => service as AssetsService);
+  return assetsServicePromise;
+};
+
+const ensureWalletExists = (uid: string): Promise<void> => loadAssetsService().then((service) => service.ensureWalletExists(uid));
+const getOwnedAssetCopies = (uid: string): Promise<AssetCopy[]> => loadAssetsService().then((service) => service.getOwnedAssetCopies(uid));
+const getOwnerAssets = (uid: string): Promise<StudioAsset[]> => loadAssetsService().then((service) => service.getOwnerAssets(uid));
+const getPublicAssets = (): Promise<StudioAsset[]> => loadAssetsService().then((service) => service.getPublicAssets());
+const purchaseAsset = (assetId: string): Promise<{ price: number; fee: number; serialNumber: number }> =>
+  loadAssetsService().then((service) => service.purchaseAsset(assetId));
+const publishAsset = (input: Parameters<AssetsService['publishAsset']>[0]): Promise<StudioAsset> =>
+  loadAssetsService().then((service) => service.publishAsset(input));
+const subscribeToWalletBalance: AssetsService['subscribeToWalletBalance'] = (uid, onBalance, onError) => {
+  let unsubscribe: (() => void) | undefined;
+  let cancelled = false;
+  void loadAssetsService().then((service) => {
+    if (cancelled) return;
+    unsubscribe = service.subscribeToWalletBalance(uid, onBalance, onError);
+  }).catch(onError);
+  return () => {
+    cancelled = true;
+    unsubscribe?.();
+  };
+};
 
 export interface PlayerHudStats {
   username: string;
@@ -861,7 +925,7 @@ export class ZavotageMenuUI {
       .zv-creator-nav { height:38px; text-align:left; background:transparent; border:1px solid transparent; color:var(--zav-bone-dim); border-radius:6px; padding:0 10px; cursor:pointer; }
       .zv-creator-nav.active,.zv-creator-nav:hover { background:#161616; border-color:rgba(212,175,55,.42); color:var(--zav-gold-light); }
       .zv-creator-viewport { min-width:0; min-height:0; display:grid; grid-template-rows:auto minmax(0,1fr) auto; background:#050505; }
-      .zv-creator-toolbar { min-height:42px; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; padding:5px 8px; border-bottom:1px solid rgba(212,175,55,.15); color:var(--zav-bone-dim); font-size:9px; }.zv-creator-camera-controls{display:flex;gap:3px;flex-wrap:wrap;justify-content:flex-end}.zv-creator-toolbar button{min-width:28px;height:27px;padding:0 5px;border:1px solid rgba(212,175,55,.3);border-radius:4px;background:#111;color:var(--zav-gold);font-size:8px;cursor:pointer}.zv-creator-toolbar button.active,.zv-creator-toolbar button:hover{background:#D4AF37;color:#080808}
+      .zv-creator-toolbar { min-height:42px; display:flex; justify-content:space-between; align-items:center; gap:6px; flex-wrap:wrap; padding:5px 8px; border-bottom:1px solid rgba(212,175,55,.15); color:var(--zav-bone-dim); font-size:9px; }.zv-creator-camera-controls{display:flex;gap:3px;flex-wrap:wrap;justify-content:flex-end}      .zv-creator-toolbar button{min-width:28px;height:27px;padding:0 5px;border:1px solid rgba(212,175,55,.3);border-radius:4px;background:#111;color:var(--zav-gold);font-size:8px;cursor:pointer}.zv-creator-toolbar button.active,.zv-creator-toolbar button:hover{background:#D4AF37;color:#080808}.zv-creator-toolbar button:disabled{opacity:.45;cursor:not-allowed}
       .zv-creator-preview { position:relative; min-height:220px; overflow:hidden; background:#050505; }.zv-creator-preview canvas{position:absolute;inset:0;width:100%;height:100%;display:block}.zv-creator-preview-empty{position:absolute;inset:0;display:grid;place-content:center;gap:6px;z-index:1;pointer-events:none;color:var(--zav-gold-light);text-align:center;font-size:12px}.zv-creator-preview-empty[hidden]{display:none}.zv-creator-preview-empty span{color:var(--zav-bone-dim);font-size:10px}.zv-creator-preview-status{position:absolute;z-index:2;left:8px;bottom:7px;max-width:70%;padding:4px 7px;border-radius:4px;background:rgba(0,0,0,.7);color:var(--zav-bone-dim);font-size:9px;pointer-events:none}
       .zv-creator-import { display:grid;grid-template-columns:minmax(100px,1fr) auto minmax(120px,1fr);gap:8px;align-items:center;padding:8px;border-top:1px solid rgba(212,175,55,.15); }.zv-creator-import label{display:grid;gap:5px;color:var(--zav-bone-dim);font-size:9px}.zv-creator-import input[type="file"]{width:100%;padding:5px;color:var(--zav-bone-dim);font-size:9px}.zv-preview-thumb{display:block;width:60px;height:42px;margin-bottom:4px;object-fit:cover;border:1px solid rgba(212,175,55,.4);border-radius:4px;background:#080808}.zv-preview-thumb[hidden]{display:none}.zv-preview-capture{min-height:32px;padding:5px 8px;border:1px solid var(--zav-gold);border-radius:5px;background:#D4AF37;color:#080808;font-size:9px;font-weight:800;cursor:pointer}.zv-preview-capture:disabled{opacity:.55;cursor:wait}
       .zv-creator-inspector { grid-row:1/3; grid-column:3; border-left:1px solid rgba(212,175,55,.22); padding:12px; background:#0d0d0d; overflow-y:auto; display:flex;flex-direction:column;gap:8px; }.zv-creator-inspector label{display:grid;gap:4px;font-size:9px;color:var(--zav-bone-dim)}
@@ -3210,6 +3274,15 @@ export class ZavotageMenuUI {
     return this.cameraThumbnailFile;
   }
 
+  private updatePreviewModeButtons(mode: PreviewRenderMode, enabled: boolean): void {
+    this.studioModal.querySelectorAll<HTMLButtonElement>('[data-preview-mode]').forEach((button) => {
+      const active = button.dataset.previewMode === mode;
+      button.disabled = !enabled;
+      button.classList.toggle('active', active);
+      button.setAttribute('aria-pressed', String(active));
+    });
+  }
+
   private renderStudioModalContent(): void {
     this.studioPreview?.dispose();
     this.studioPreview = undefined;
@@ -3257,7 +3330,11 @@ export class ZavotageMenuUI {
                 <button type="button" data-preview-view="x" title="Vista lateral">Y</button>
                 <button type="button" data-preview-view="y" title="Vista superior">Z</button>
                 <button type="button" data-preview-action="reset">RESET</button>
-                <button type="button" data-preview-action="wireframe">WIREFRAME</button>
+                <button type="button" class="active" data-preview-mode="pbr" title="Render PBR" aria-pressed="true" disabled>PBR</button>
+                <button type="button" data-preview-mode="wireframe" title="Wireframe (Malla)" aria-pressed="false" disabled>MALLA</button>
+                <button type="button" data-preview-mode="clay" title="Clay / Arcilla (solo iluminación y oclusión)" aria-pressed="false" disabled>ARCILLA</button>
+                <button type="button" data-preview-mode="normals" title="Mapa de Normales" aria-pressed="false" disabled>NORMALES</button>
+                <button type="button" data-preview-mode="texel" title="Densidad de Texels (Checkerboard UV)" aria-pressed="false" disabled>TEXELS</button>
                 <button type="button" data-preview-action="autorotate">AUTO-ROTAR</button>
               </div>
             </div>
@@ -3342,6 +3419,7 @@ export class ZavotageMenuUI {
       void this.studioPreview?.loadFile(file).then(() => {
         if (this.selectedAssetFile !== file) return;
         if (fileName) fileName.textContent = file.name;
+        this.updatePreviewModeButtons('pbr', true);
         this.cameraThumbnailFile = undefined;
         if (!this.selectedAssetThumbnail) this.setThumbnailPreview();
       }).catch((error: unknown) => {
@@ -3396,12 +3474,19 @@ export class ZavotageMenuUI {
         if (view === 'x' || view === 'y' || view === 'z') this.studioPreview?.setCameraView(view);
       });
     });
+    this.studioModal.querySelectorAll<HTMLButtonElement>('[data-preview-mode]').forEach((button) => {
+      button.addEventListener('click', () => {
+        const mode = button.dataset.previewMode;
+        if (mode !== 'pbr' && mode !== 'wireframe' && mode !== 'clay' && mode !== 'normals' && mode !== 'texel') {
+          return;
+        }
+        const selectedMode = this.studioPreview?.setRenderMode(mode);
+        if (selectedMode) this.updatePreviewModeButtons(selectedMode, true);
+      });
+    });
     this.studioModal.querySelectorAll<HTMLButtonElement>('[data-preview-action]').forEach((button) => {
       button.addEventListener('click', () => {
         if (button.dataset.previewAction === 'reset') this.studioPreview?.resetCamera();
-        if (button.dataset.previewAction === 'wireframe') {
-          button.classList.toggle('active', this.studioPreview?.toggleWireframe() ?? false);
-        }
         if (button.dataset.previewAction === 'autorotate') {
           button.classList.toggle('active', this.studioPreview?.toggleAutoRotate() ?? false);
         }
@@ -3430,6 +3515,7 @@ export class ZavotageMenuUI {
         feeDisplay.textContent = 'Selecciona tipo para calcular el costo de subida.';
         return;
       }
+
       const isLimited = edition === 'limited';
       const fee = isLimited ? 250 : 50;
       feeDisplay.innerHTML = `Costo de subida: <b>$ZAVE ${fee}</b>${isLimited ? ' · tarifa especial Limited Edition' : ''}`;
